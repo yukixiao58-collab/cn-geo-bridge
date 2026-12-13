@@ -1,6 +1,7 @@
 # cn-geo-bridge
 
 [![CI](https://github.com/yukixiao58-collab/cn-geo-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/yukixiao58-collab/cn-geo-bridge/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/cn-geo-bridge.svg)](https://pypi.org/project/cn-geo-bridge/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -40,17 +41,23 @@ The single value yields `104.39588889`. Each coordinate table includes one inten
 在 Claude Desktop、Cursor 或 T3 Code 中选择一种 stdio 配置。替换项目绝对路径，确保客户端能找到 uv。工具调用建议使用绝对文件路径。  
 Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace the checkout path and make uv available on the client's PATH. Use absolute data paths. For clients with a server form, enter the same command and arguments.
 
-**uvx** 直接从 GitHub 零安装运行，无需手动克隆仓库。Runs directly from GitHub with no manual clone or install:
+**uvx** 直接从 PyPI 零安装运行，无需克隆仓库。Runs directly from PyPI with no manual clone or install:
 
 ```json
 {
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/yukixiao58-collab/cn-geo-bridge", "cn-geo-bridge-mcp"]
+      "args": ["cn-geo-bridge", "mcp"]
     }
   }
 }
+```
+
+也可以在命令行直接零安装体验 / Try the CLI directly without installing:
+
+```sh
+uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 ```
 
 **uv run** 使用本地克隆仓库与锁文件（请将路径替换为你的本地目录）。Uses a local checkout and lockfile:
