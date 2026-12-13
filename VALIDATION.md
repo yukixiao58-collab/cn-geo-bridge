@@ -123,3 +123,39 @@ formulas may read as blank. Formatting, formulas and other sheets are omitted.
 The coordinate rules and reserved columns match Step 1. Both new functions
 validate in memory and stage outputs separately. Confirm replacement before
 passing `overwrite=True`, which replaces the entire separate output file.
+
+# Step 4 verification — CRS preflight and reprojection
+
+Run `uv sync`, `uv lock --check` and `uv run pytest -W error -v` from the project
+root. To isolate this step, run `uv run pytest -W error -v tests/test_crs_preflight.py`.
+
+## What the tests check
+
+- `crs_preflight_check` validates finite pairs and reports ranges, geographic
+  bounds, possible swapped axes, web-map hints and Gauss-Kruger zone patterns.
+  Tests check pyproj names for 3-degree zones including 35 (EPSG:4523) and
+  6-degree zones including 18 (EPSG:4496), plus missing and conflicting prefixes.
+- `crs_preflight_check_file` reads five synthetic E,N pairs from
+  `sample_data/cgcs2000_zone35_sample.csv` and five unprefixed pairs from
+  `sample_data/cass_points_sample.dat`. Tests compare original bytes, including
+  generated GeoPackage and Shapefile inputs and their sidecars.
+- `reproject_coords` requires valid source and target CRSs and nonblank
+  justification. With EPSG:4523 to EPSG:4490, the first sample gives about
+  105.001253° E, 30.621491° N. Tests verify XY order and cache hits.
+  `get_cached_transformer` caches up to 64 CRS string pairs and uses
+  `always_xy=True`. It is a low-level helper without preflight checks.
+
+## Boundaries
+
+Coordinate ranges suggest candidates only. Confirm the datum, zone and central
+meridian from survey metadata. Six-digit Eastings alone cannot identify a zone.
+Split multiple zones before using a single zone CRS. Mixed or unknown patterns
+block reprojection. A GCJ-02/BD-09 warning flags a possible 100–700 m offset
+without detecting or correcting it. Beijing54/Xi'an80 7-parameter transforms
+are out of scope in the MVP and block reprojection.
+
+CSV tries UTF-8 with optional BOM, then GB18030. Default lon,lat columns fall
+back to E,N. Invalid CSV coordinate values or rejected DAT records fail the
+inspection. Vector input uses the default layer and one XY representative
+point per nonempty geometry. The layer CRS supplies a missing declaration.
+Preflight writes no files. Reprojection returns new XY pairs in memory.

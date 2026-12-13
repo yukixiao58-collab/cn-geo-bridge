@@ -1,0 +1,240 @@
+"""Inspect coordinate patterns before any explicit, always-XY transformation."""
+
+import csv
+import math
+import re
+from collections.abc import Sequence
+from functools import lru_cache
+from io import StringIO
+from pathlib import Path
+
+import geopandas as gpd
+from pyproj import CRS, Transformer
+from pyproj.exceptions import CRSError
+
+from ..models import CrsPreflightReport
+from ..parsers.cass import read_cass_dat
+
+_WEB_MAPS = ("gcj", "bd09", "bd-09", "gaode", "amap", "baidu", "tencent", "高德", "百度", "腾讯", "火星")
+_LEGACY = re.compile(r"(?:beijing|北京|bj)(?:19)?54|(?:xian|西安|xa)(?:19)?80")
+
+
+@lru_cache(maxsize=64)
+def get_cached_transformer(source_crs: str, target_crs: str) -> Transformer:
+    """Reuse one transformer per CRS pair in longitude/easting first order."""
+    return Transformer.from_crs(source_crs, target_crs, always_xy=True)
+
+
+def _legacy_code(code: int | None) -> bool:
+    return code is not None and (
+        code in (4214, 4610) or 2401 <= code <= 2442 or 21413 <= code <= 21483
+        or 2327 <= code <= 2390
+    )
+
+
+def _legacy_text(text: str) -> bool:
+    compact = re.sub(r"[\s'’_-]", "", text.casefold())
+    if _LEGACY.search(compact):
+        return True
+    return any(_legacy_code(int(code)) for code in re.findall(
+        r"(?i)(?:epsg\s*[:=]?\s*|^\s*)(\d{4,5})\b", text
+    ))
+
+
+def _inspect_crs(value: str | None, field: str, report: CrsPreflightReport) -> CRS | None:
+    """Check both user labels and resolved CRS metadata, including aliases."""
+    if not value or not value.strip():
+        if field != "source_hint":
+            report.blocking_issues.append(f"{field} is required before reprojection")
+        return None
+    value = value.strip()
+    if _legacy_text(value):
+        report.legacy_datum_out_of_scope = True
+    try:
+        crs = CRS.from_user_input(value)
+    except CRSError:
+        if field != "source_hint":
+            report.blocking_issues.append(f"Invalid {field}: {value}")
+        return None
+    datum_name = crs.datum.name if crs.datum else ""
+    if _legacy_code(crs.to_epsg()) or _legacy_text(crs.name) or _legacy_text(datum_name):
+        report.legacy_datum_out_of_scope = True
+    return crs
+
+
+def _kind(x: float, y: float) -> str:
+    if abs(x) <= 180 and abs(y) <= 90:
+        return "geographic_degrees"
+    if 0 <= y <= 6_500_000:
+        zone = int(x // 1_000_000)
+        if (13 <= zone <= 23 or 25 <= zone <= 45) and 100_000 <= x % 1_000_000 <= 900_000:
+            return "projected_8digit_zone"
+        if 100_000 <= x <= 900_000:
+            return "projected_6digit_no_zone"
+    if abs(x) <= 180 and abs(y) <= 180:
+        return "mixed_or_unknown"
+    return "projected_other"
+
+
+def _check_declared(crs: CRS, report: CrsPreflightReport) -> None:
+    kind = report.coordinate_kind
+    issues = report.blocking_issues
+    if crs.is_geographic and kind.startswith("projected"):
+        issues.append("Geographic declared_crs conflicts with projected coordinates")
+    if not crs.is_projected:
+        return
+    if kind == "geographic_degrees":
+        issues.append("Projected declared_crs conflicts with geographic coordinates")
+        return
+    operation = crs.coordinate_operation
+    if operation is None:
+        return
+    easting = next((p.value for p in operation.params if p.name == "False easting"), None)
+    if easting is None:
+        return
+    if kind == "projected_8digit_zone":
+        zone = int(easting // 1_000_000)
+        if easting < 1_000_000:
+            issues.append("Zone prefix mismatch: declared_crs expects unprefixed Eastings")
+        elif report.detected_zone_numbers != [zone]:
+            issues.append(f"Wrong zone: declared_crs zone {zone}, detected {report.detected_zone_numbers}")
+    elif kind == "projected_6digit_no_zone" and easting >= 1_000_000:
+        issues.append("Missing zone prefix: declared_crs expects prefixed Eastings")
+
+
+def crs_preflight_check(
+    coords: Sequence[tuple[float, float]], *, declared_crs: str | None = None,
+    target_crs: str | None = None, crs_justification: str | None = None,
+    source_hint: str | None = None,
+) -> CrsPreflightReport:
+    """Classify input patterns and report every missing or conflicting prerequisite."""
+    if len(coords) == 0:
+        raise ValueError("At least one coordinate pair is required")
+    try:
+        for x, y in coords:
+            if isinstance(x, bool) or isinstance(y, bool) or not (math.isfinite(x) and math.isfinite(y)):
+                raise ValueError
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Expected finite numeric (x, y) pairs") from exc
+
+    xs, ys = zip(*coords)
+    kinds = {_kind(x, y) for x, y in coords}
+    kind = kinds.pop() if len(kinds) == 1 else "mixed_or_unknown"
+    prefixed = kind == "projected_8digit_zone"
+    geographic = kind == "geographic_degrees"
+    china = geographic and any(73 <= x <= 136 and 3 <= y <= 54 for x, y in coords)
+    web_map = any(token in (source_hint or "").casefold() for token in _WEB_MAPS)
+    report = CrsPreflightReport(
+        sample_count=len(coords), x_range=(min(xs), max(xs)), y_range=(min(ys), max(ys)),
+        coordinate_kind=kind, has_zone_prefix=prefixed,
+        in_china_bounds=china or prefixed or kind == "projected_6digit_no_zone",
+        gcj02_bd09_risk=china or web_map, legacy_datum_out_of_scope=False,
+        requires_explicit_justification=not bool(crs_justification and crs_justification.strip()),
+        ready_for_reprojection=False,
+    )
+    if china:
+        report.suggested_epsg_candidates.append("EPSG:4490")
+    if any(3 <= x <= 54 and 73 <= y <= 136 for x, y in coords):
+        report.warnings.append("Possibly swapped latitude/longitude. Check (lon, lat) order.")
+    if report.gcj02_bd09_risk:
+        report.warnings.append("GCJ-02 / BD-09 may have a ~100m–700m offset from CGCS2000/WGS84.")
+    if prefixed:
+        zones = sorted({int(x // 1_000_000) for x in xs})
+        report.detected_zone_numbers = zones
+        report.suggested_epsg_candidates = [
+            f"EPSG:{(4488 if zone >= 25 else 4478) + zone}" for zone in zones
+        ]
+        if len(zones) > 1:
+            report.warnings.append("Coordinates span multiple Gauss-Kruger zones.")
+    elif kind == "projected_6digit_no_zone":
+        report.warnings.append(
+            "6-digit Easting has no zone prefix. Confirm the central meridian and zone EPSG "
+            "from project metadata (e.g. CGCS2000 3-degree CM EPSG:4534–EPSG:4554)."
+        )
+    elif kind == "projected_other":
+        report.warnings.append("Unrecognized projected pattern. Confirm units and projection.")
+    elif kind == "mixed_or_unknown":
+        report.warnings.append("Mixed or unknown coordinate patterns. Verify axes and units.")
+        report.blocking_issues.append("Resolve mixed or unknown coordinates before reprojection")
+
+    declared = _inspect_crs(declared_crs, "declared_crs", report)
+    _inspect_crs(target_crs, "target_crs", report)
+    _inspect_crs(source_hint, "source_hint", report)
+    if report.legacy_datum_out_of_scope:
+        report.blocking_issues.append("Beijing54/Xi'an80 7-parameter transforms are out of scope in MVP")
+    if declared is not None:
+        _check_declared(declared, report)
+    if report.requires_explicit_justification:
+        report.blocking_issues.append("Explicit CRS justification is required before reprojection")
+    report.ready_for_reprojection = not report.blocking_issues
+    return report
+
+
+def _csv_coords(path: Path, x_col: str, y_col: str) -> list[tuple[float, float]]:
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("gb18030")
+    reader = csv.DictReader(StringIO(text, newline=""))
+    fields = reader.fieldnames or []
+    missing_defaults = (x_col, y_col) == ("lon", "lat") and not {"lon", "lat"}.issubset(fields)
+    if missing_defaults and {"E", "N"}.issubset(fields):
+        x_col, y_col = "E", "N"
+    if x_col == y_col or fields.count(x_col) != 1 or fields.count(y_col) != 1:
+        raise ValueError(f"Expected distinct, unique CSV columns {x_col}, {y_col}")
+    coords = []
+    for row in reader:
+        try:
+            coords.append((float(row[x_col]), float(row[y_col])))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid coordinates at CSV line {reader.line_num}") from exc
+    return coords
+
+
+def crs_preflight_check_file(
+    input_path: str | Path, *, x_col: str = "lon", y_col: str = "lat",
+    declared_crs: str | None = None, target_crs: str | None = None,
+    crs_justification: str | None = None, source_hint: str | None = None,
+) -> CrsPreflightReport:
+    """Inspect a survey table or one representative point per nonempty geometry."""
+    path = Path(input_path)
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        coords = _csv_coords(path, x_col, y_col)
+    elif suffix == ".dat":
+        points, errors = read_cass_dat(path)
+        if errors:
+            raise ValueError(errors[0].error)
+        coords = [(p.easting, p.northing) for p in points]
+    elif suffix in (".gpkg", ".shp"):
+        frame = gpd.read_file(path)
+        if declared_crs is None and frame.crs is not None:
+            declared_crs = frame.crs.to_string()
+        coords = []
+        for geometry in frame.geometry:
+            if geometry is None or geometry.is_empty:
+                continue
+            point = geometry if geometry.geom_type == "Point" else geometry.representative_point()
+            coords.append((point.x, point.y))
+    else:
+        raise ValueError("Expected a .csv, .dat, .gpkg or .shp file")
+    return crs_preflight_check(
+        coords, declared_crs=declared_crs, target_crs=target_crs,
+        crs_justification=crs_justification, source_hint=source_hint,
+    )
+
+
+def reproject_coords(
+    coords: Sequence[tuple[float, float]], *, source_crs: str, target_crs: str,
+    crs_justification: str | None = None, source_hint: str | None = None,
+) -> tuple[list[tuple[float, float]], CrsPreflightReport]:
+    """Transform a validated batch without changing the original coordinates."""
+    report = crs_preflight_check(
+        coords, declared_crs=source_crs, target_crs=target_crs,
+        crs_justification=crs_justification, source_hint=source_hint,
+    )
+    if not report.ready_for_reprojection:
+        raise ValueError("; ".join(report.blocking_issues))
+    transformer = get_cached_transformer(source_crs, target_crs)
+    return [transformer.transform(x, y, errcheck=True) for x, y in coords], report

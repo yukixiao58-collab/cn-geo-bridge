@@ -2,15 +2,20 @@
 
 from .models import (
     CassBridgeReport, CassPoint, CassRowError, CoordParseResult, CsvCleanReport, CsvCleanRow,
-    EncodingFixReport,
+    CrsPreflightReport, EncodingFixReport,
 )
 from .parsers.cass import (
     cass_dat_bridge, format_cass_dat_line, parse_cass_dat_line, read_cass_dat,
 )
 from .parsers import clean_coords_csv, clean_coords_excel, clean_dirty_coords
 from .parsers.encoding import detect_chinese_encoding, fix_cn_encoding
+from .validators import (
+    crs_preflight_check, crs_preflight_check_file, get_cached_transformer, reproject_coords,
+)
 
 __all__ = [
+    "CrsPreflightReport", "crs_preflight_check", "crs_preflight_check_file",
+    "get_cached_transformer", "reproject_coords",
     "CassBridgeReport", "CassPoint", "CassRowError", "cass_dat_bridge",
     "format_cass_dat_line", "parse_cass_dat_line", "read_cass_dat",
     "CoordParseResult", "CsvCleanReport", "CsvCleanRow", "clean_coords_csv", "clean_dirty_coords",

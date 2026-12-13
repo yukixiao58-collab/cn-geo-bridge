@@ -84,3 +84,25 @@ class EncodingFixReport(BaseModel):
     row_count: int
     column_names: list[str]
     warnings: list[str] = Field(default_factory=list)
+
+
+class CrsPreflightReport(BaseModel):
+    """Coordinate patterns, candidate CRSs and reprojection checks."""
+
+    sample_count: int
+    x_range: tuple[float, float]
+    y_range: tuple[float, float]
+    coordinate_kind: Literal[
+        "geographic_degrees", "projected_8digit_zone", "projected_6digit_no_zone",
+        "projected_other", "mixed_or_unknown",
+    ]
+    has_zone_prefix: bool
+    detected_zone_numbers: list[int] = Field(default_factory=list)
+    suggested_epsg_candidates: list[str] = Field(default_factory=list)
+    in_china_bounds: bool
+    gcj02_bd09_risk: bool
+    legacy_datum_out_of_scope: bool
+    requires_explicit_justification: bool
+    ready_for_reprojection: bool
+    warnings: list[str] = Field(default_factory=list)
+    blocking_issues: list[str] = Field(default_factory=list)
