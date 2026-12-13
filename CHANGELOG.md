@@ -13,6 +13,7 @@ All notable changes to `cn-geo-bridge` are documented in this file.
 - Add a synthetic two-sheet workbook, regression tests, bilingual MCP examples,
   privacy guidance, contribution instructions and issue templates.
 - Update CI and PyPI publishing to Node 24 versions of checkout and setup-uv.
+  Separate CI caches by Python version to avoid concurrent writes.
 
 ## [0.2.0] - 2026-12-13
 
