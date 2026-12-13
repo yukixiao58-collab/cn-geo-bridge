@@ -196,7 +196,7 @@ numeric checks. Compare results against original fields before use.
 
 The CLI returns 1 for an invalid single coordinate or a processing error.
 A completed batch or preflight report can contain errors or blockers even
-when the command returns 0. MCP exposes no reprojection or general GIS tool.
+when the command returns 0. The original four-tool MVP exposed no MCP reprojection.
 The earlier format, CRS and separate-output restrictions still apply.
 
 ## 0.2.0 regression suite
@@ -222,7 +222,7 @@ No customer files or live models were used.
 
 ## 0.2.1 regression suite
 
-Run `uv run --locked pytest -W error -q`. The full suite contains 231 cases.
+Run `uv run --locked pytest -W error -q`. The 0.2.1 suite contained 231 cases.
 
 - `sample_data/crs_preflight_sample.xlsx` has two synthetic lon/lat points
   on Degrees and the five E/N points from `cgcs2000_zone35_sample.csv` on
@@ -241,3 +241,63 @@ Run `uv run --locked pytest -W error -q`. The full suite contains 231 cases.
   descriptions and typed output fields. Calls check the original top-level
   JSON keys, including both coordinate result shapes and bounded previews.
   Safety hints describe capabilities and do not collect consent.
+
+## 0.3.0 shared tools and profiles
+
+Run `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`
+and `uv run --locked pytest -W error -q`. The new tests use synthetic fixtures
+and temporary files. No external model or project data is needed.
+
+### Inspection
+
+- `tests/test_inspect_table.py` covers all five formats. It checks a BOM,
+  ambiguous GBK, a manual codec, malformed CASS lines, repeated and blank
+  headers, short and long rows, sheet selection, empty sheets, missing and
+  conflicting SHP sidecars, multi-layer GPKG selection and geometry-only layers.
+- `sample_data/survey_axes.csv` has two synthetic CGCS2000 zone 35 records
+  with Chinese headers, X as Northing and Y as Easting. Header matches only
+  suggest possible fields. Confirm mapping and CRS separately.
+- Counts exclude headers. Blank or whitespace-only fields and missing values
+  count as null. Missing trailing fields are padded and surplus fields ignored
+  with a warning. DAT counts only valid records. Duplicate and blank headers
+  get distinct display names. Preview values and samples stop at 80 characters.
+  A zero-row preview still returns up to three samples per field.
+- Excel inspection reads cached values. Source encoding is heuristic for CSV,
+  DAT and DBF. Missing DBF or SHX files are errors. Missing CPG or PRJ files
+  trigger warnings. Vector previews omit geometries.
+
+### Reprojection
+
+- `tests/test_reproject_file.py` compares the zone 35 fixtures with EPSG:4490,
+  and EPSG:4326 with EPSG:3857 in both directions. Tests check source bytes,
+  original field values, formulas and other worksheets, point heights, polygon
+  vertices, explicit target CRS, feature IDs, long nullable integer attributes,
+  and user fields named `fid`, `geom` or `geometry`.
+- Tests reject duplicate axes, malformed records, output collisions, wrong zones,
+  conflicting layer CRS, swapped survey axes, missing evidence, legacy datums,
+  file aliases and unapproved replacement. A simulated write failure leaves the
+  old target intact. Invalid batches publish nothing. Successful reports have
+  `failed_records=0`.
+- Cached always-XY transformers run in both directions with error checking.
+  The maximum Euclidean XY residual uses source units, before file serialization.
+  A warning is emitted above 1e-6 degrees or 1e-3 linear units. A mocked inverse
+  verifies the warning. Numerical reversibility cannot validate a datum.
+- CSV is decoded as UTF-8 with optional BOM, falling back to GB18030, and
+  exported as UTF-8. Resolve ambiguous encodings first. XLSX coordinates need
+  numeric values or valid caches. Workbook copies retain formulas, but openpyxl
+  can clear cached results and omit unsupported Excel objects. Recalculate in
+  Excel when necessary. Batches are held in memory.
+- GPKG exports one selected spatial layer. All XY vertices are transformed,
+  leaving Z unchanged. Preflight and residuals use one representative point per
+  feature. Missing or empty geometries abort export. The new file excludes
+  other layers, project styles and database-specific relationships.
+  Explicit overwrite replaces the entire separate destination.
+
+### MCP and CLI
+
+`tests/test_mcp_and_cli.py` exercises both launchers, invalid selections and
+flag precedence over `CN_GEO_MCP_PROFILE`. A FastMCP client lists exactly six
+tools for each of `core`, `gis`, `hydrogeo` and `all`. It verifies all four
+safety flags, input descriptions and concrete output fields, including both
+union branches. It also compares CLI and MCP results, checks the 0–50 preview
+limit and exercises exclusive file or coordinate mode (up to 500 pairs).

@@ -2,16 +2,21 @@
 
 from .llm import LLMConfig, clean_dirty_coords_with_fallback
 from .models import (
+    CandidateColumns,
     CassBridgeReport,
     CassPoint,
     CassRowError,
+    ColumnSummary,
     CoordParseResult,
     CrsPreflightReport,
     CsvCleanReport,
     CsvCleanRow,
     EncodingFixReport,
+    ReprojectCoordsResult,
+    ReprojectFileReport,
+    TableInspectReport,
 )
-from .parsers import clean_coords_csv, clean_coords_excel, clean_dirty_coords
+from .parsers import clean_coords_csv, clean_coords_excel, clean_dirty_coords, inspect_table
 from .parsers.cass import (
     cass_dat_bridge,
     format_cass_dat_line,
@@ -24,9 +29,17 @@ from .validators import (
     crs_preflight_check_file,
     get_cached_transformer,
     reproject_coords,
+    reproject_coords_file,
 )
 
 __all__ = [
+    "reproject_coords_file",
+    "ReprojectFileReport",
+    "ReprojectCoordsResult",
+    "CandidateColumns",
+    "ColumnSummary",
+    "TableInspectReport",
+    "inspect_table",
     "LLMConfig",
     "clean_dirty_coords_with_fallback",
     "CrsPreflightReport",

@@ -108,6 +108,31 @@ def _codec_name(label: str) -> str:
         return label.lower()
 
 
+def _detect_source(
+    source: Path, source_encoding: str | None, raw: bytes | None = None
+) -> tuple[str, float, list[str]]:
+    """Share text detection and DBF sidecar diagnostics across readers."""
+    if source_encoding is None:
+        if raw is None:
+            raw = _extract_dbf_text_bytes(_sidecar(source, ".dbf"))
+        encoding, confidence = detect_chinese_encoding(raw)
+    else:
+        encoding, confidence = source_encoding, 1.0
+
+    notes: list[str] = []
+    if source_encoding is None and encoding == "utf-8" and confidence < 1:
+        notes.append(
+            "Ambiguous UTF-8 / GB18030 bytes. Verify output or set source_encoding explicitly."
+        )
+    if source.suffix.lower() == ".shp":
+        cpg = _sidecar(source, ".cpg")
+        if cpg.is_file():
+            label = cpg.read_text(encoding="utf-8-sig", errors="replace").strip()
+            if _codec_name(label) != _codec_name(encoding):
+                notes.append(f".cpg declares {label}, using {encoding} for DBF text")
+    return encoding, confidence, notes
+
+
 def fix_cn_encoding(
     input_path: str | Path,
     output_path: str | Path | None = None,
@@ -132,26 +157,14 @@ def fix_cn_encoding(
     companions = []
     if src == ".shp":
         companions = [_sidecar(source, ext) for ext in (".dbf", ".cpg", ".shx", ".prj")]
-        dbf, cpg, _, _ = companions
+        dbf = companions[0]
         if not dbf.is_file():
             raise FileNotFoundError(dbf)
     check_target(target, overwrite, source, *companions)
 
-    if src == ".csv":
-        raw = source.read_bytes()
-    elif source_encoding is None:
-        raw = _extract_dbf_text_bytes(dbf)
-    if source_encoding is None:
-        encoding, confidence = detect_chinese_encoding(raw)
-    else:
-        encoding, confidence = source_encoding, 1.0
-
-    notes: list[str] = []
-    if source_encoding is None and encoding == "utf-8" and confidence < 1:
-        notes.append(
-            "Ambiguous UTF-8 / GB18030 bytes. Verify output or set source_encoding explicitly."
-        )
-    if src == ".csv":
+    raw = source.read_bytes() if src == ".csv" else None
+    encoding, confidence, notes = _detect_source(source, source_encoding, raw)
+    if raw is not None:
         text = raw.decode(encoding).removeprefix("\ufeff")
         reader = csv.reader(StringIO(text, newline=""), strict=True)
         columns = next(reader, [])
@@ -160,10 +173,6 @@ def fix_cn_encoding(
         rows = list(reader)
         count = len(rows)
     else:
-        if cpg.is_file():
-            label = cpg.read_text(encoding="utf-8-sig", errors="replace").strip()
-            if _codec_name(label) != _codec_name(encoding):
-                notes.append(f".cpg declares {label}, using {encoding} for DBF text")
         frame = gpd.read_file(source, engine="pyogrio", encoding=encoding)
         columns = [name for name in frame.columns if name != frame.geometry.name]
         count = len(frame)

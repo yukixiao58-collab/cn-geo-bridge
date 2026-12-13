@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from contextlib import closing
 from functools import lru_cache
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 
 import geopandas as gpd
@@ -16,6 +16,7 @@ from pyproj.exceptions import CRSError
 
 from ..models import CrsPreflightReport
 from ..parsers.cass import read_cass_dat
+from ..parsers.inspect import _worksheet
 
 _WEB_MAPS = (
     "gcj",
@@ -245,40 +246,38 @@ def _coordinate_columns(
     return x_col, y_col
 
 
-def _csv_coords(path: Path, x_col: str, y_col: str) -> list[tuple[float, float]]:
+def _csv_table(
+    path: Path, x_col: str, y_col: str
+) -> tuple[list[str], list[list[str]], list[tuple[float, float]]]:
+    """Parse by position to retain all attributes, including repeated non-axis names."""
     data = path.read_bytes()
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = data.decode("gb18030")
-    reader = csv.DictReader(StringIO(text, newline=""), strict=True)
-    x_col, y_col = _coordinate_columns(reader.fieldnames or [], x_col, y_col, "CSV")
-    coords = []
+    reader = csv.reader(StringIO(text, newline=""), strict=True)
+    header = next(reader, [])
+    x_col, y_col = _coordinate_columns(header, x_col, y_col, "CSV")
+    x_index, y_index = header.index(x_col), header.index(y_col)
+    rows, coords = [], []
     for row in reader:
-        if None in row or None in row.values():
+        if len(row) != len(header):
             raise ValueError(f"Wrong field count at CSV line {reader.line_num}")
         try:
-            coords.append((float(row[x_col]), float(row[y_col])))
-        except (TypeError, ValueError) as exc:
+            coords.append((float(row[x_index]), float(row[y_index])))
+        except ValueError as exc:
             raise ValueError(f"Invalid coordinates at CSV line {reader.line_num}") from exc
-    return coords
+        rows.append(row)
+    return header, rows, coords
 
 
 def _xlsx_coords(
-    path: Path, x_col: str, y_col: str, sheet_name: str | int
+    path: Path | BytesIO, x_col: str, y_col: str, sheet_name: str | int
 ) -> list[tuple[float, float]]:
     """Read finite pairs from one sheet, including cached formula results only."""
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
-        if isinstance(sheet_name, int):
-            if isinstance(sheet_name, bool) or not 0 <= sheet_name < len(wb.worksheets):
-                raise ValueError(f"Invalid worksheet index: {sheet_name}")
-            sheet = wb.worksheets[sheet_name]
-        else:
-            if sheet_name not in [ws.title for ws in wb.worksheets]:
-                raise ValueError(f"Unknown worksheet: {sheet_name}")
-            sheet = wb[sheet_name]
-
+        sheet = wb[_worksheet(wb, sheet_name)]
         coords = []
         with closing(sheet.iter_rows(values_only=True)) as rows:
             header = next(rows, ())
@@ -303,6 +302,35 @@ def _xlsx_coords(
         wb.close()
 
 
+def _representatives(frame: gpd.GeoDataFrame) -> list[tuple[float, float]]:
+    """Sample one XY pair per nonempty feature for preflight and round trips."""
+    coords = []
+    for geometry in frame.geometry:
+        if geometry is None or geometry.is_empty:
+            continue
+        point = geometry if geometry.geom_type == "Point" else geometry.representative_point()
+        coords.append((point.x, point.y))
+    return coords
+
+
+def _check_layer_crs(
+    report: CrsPreflightReport, layer_crs: CRS | None, declared_crs: str | None
+) -> None:
+    """Block an explicit declaration that conflicts with embedded metadata."""
+    if layer_crs is not None and declared_crs:
+        try:
+            matches = layer_crs.equals(
+                CRS.from_user_input(declared_crs.strip()), ignore_axis_order=True
+            )
+        except CRSError:
+            matches = False
+        if not matches:
+            report.blocking_issues.append(
+                f"File CRS {layer_crs.to_string()} conflicts with declared_crs {declared_crs}"
+            )
+            report.ready_for_reprojection = False
+
+
 def crs_preflight_check_file(
     input_path: str | Path,
     *,
@@ -319,7 +347,7 @@ def crs_preflight_check_file(
     layer_crs = None
     suffix = path.suffix.lower()
     if suffix == ".csv":
-        coords = _csv_coords(path, x_col, y_col)
+        _, _, coords = _csv_table(path, x_col, y_col)
     elif suffix == ".xlsx":
         coords = _xlsx_coords(path, x_col, y_col, sheet_name)
     elif suffix == ".dat":
@@ -332,12 +360,7 @@ def crs_preflight_check_file(
         layer_crs = frame.crs
         if declared_crs is None and frame.crs is not None:
             declared_crs = frame.crs.to_string()
-        coords = []
-        for geometry in frame.geometry:
-            if geometry is None or geometry.is_empty:
-                continue
-            point = geometry if geometry.geom_type == "Point" else geometry.representative_point()
-            coords.append((point.x, point.y))
+        coords = _representatives(frame)
     else:
         raise ValueError("Expected a .csv, .xlsx, .dat, .gpkg or .shp file")
     report = crs_preflight_check(
@@ -348,18 +371,7 @@ def crs_preflight_check_file(
         source_hint=source_hint,
     )
 
-    if layer_crs is not None and declared_crs:
-        try:
-            matches = layer_crs.equals(
-                CRS.from_user_input(declared_crs.strip()), ignore_axis_order=True
-            )
-        except CRSError:
-            matches = False
-        if not matches:
-            report.blocking_issues.append(
-                f"File CRS {layer_crs.to_string()} conflicts with declared_crs {declared_crs}"
-            )
-            report.ready_for_reprojection = False
+    _check_layer_crs(report, layer_crs, declared_crs)
     return report
 
 
@@ -372,6 +384,26 @@ def reproject_coords(
     source_hint: str | None = None,
 ) -> tuple[list[tuple[float, float]], CrsPreflightReport]:
     """Transform a validated batch without changing the original coordinates."""
+    return _reproject_batch(
+        coords,
+        source_crs=source_crs,
+        target_crs=target_crs,
+        crs_justification=crs_justification,
+        source_hint=source_hint,
+        layer_crs=None,
+    )
+
+
+def _reproject_batch(
+    coords: Sequence[tuple[float, float]],
+    *,
+    source_crs: str,
+    target_crs: str,
+    crs_justification: str | None,
+    source_hint: str | None,
+    layer_crs: CRS | None,
+) -> tuple[list[tuple[float, float]], CrsPreflightReport]:
+    """Share the forward transform and all preflight gates, including vector metadata."""
     report = crs_preflight_check(
         coords,
         declared_crs=source_crs,
@@ -379,6 +411,7 @@ def reproject_coords(
         crs_justification=crs_justification,
         source_hint=source_hint,
     )
+    _check_layer_crs(report, layer_crs, source_crs)
     if not report.ready_for_reprojection:
         raise ValueError("; ".join(report.blocking_issues))
     transformer = get_cached_transformer(source_crs, target_crs)

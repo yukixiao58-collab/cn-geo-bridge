@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 用于中国测绘与地质数据的本地命令行工具和 MCP 服务。默认无需模型，结果以 JSON 返回。  
-Local CLI and MCP server for Chinese survey and geology data. All four tools work without a model and return JSON reports.
+Local CLI and MCP server for Chinese survey and geology data. All six tools work without a model and return JSON reports.
 
 | MCP | CLI | 功能 / Purpose |
 | --- | --- | --- |
@@ -14,6 +14,8 @@ Local CLI and MCP server for Chinese survey and geology data. All four tools wor
 | `cass_dat_bridge` | `cass-bridge` | 南方 CASS DAT 与 CSV/GPKG 双向转换。Headerless DAT uses `ID,,E,N,Z` for empty codes. |
 | `fix_cn_encoding` | `fix-encoding` | 修复 CSV/SHP 中文编码。Export UTF-8 CSV or GeoPackage (default for SHP). |
 | `crs_preflight_check` | `crs-check` | 预检 CSV、XLSX、DAT、GPKG、SHP 的带号与偏移风险。Inspect zone prefixes, CRS evidence and GCJ-02/BD-09 risks. |
+| `inspect_table` | `inspect-table` | 只读查看表头、空值、工作表和图层。Preview CSV, XLSX, CASS DAT, GPKG or SHP and suggest ID, coordinate and depth fields. |
+| `reproject_coords` | `reproject` | 预检后另存重投影结果。Transform CSV, XLSX or one GPKG layer and measure round-trip error. MCP also accepts pairs. |
 
 ## 快速开始 / Quickstart
 
@@ -32,12 +34,34 @@ uv run cn-geo-bridge cass-bridge output/points.csv output/points.dat
 uv run cn-geo-bridge fix-encoding sample_data/gbk_survey_points.csv output/utf8.csv
 uv run cn-geo-bridge crs-check sample_data/cgcs2000_zone35_sample.csv --x-col E --y-col N
 uv run cn-geo-bridge crs-check sample_data/crs_preflight_sample.xlsx --sheet Zone35
+uv run cn-geo-bridge inspect-table sample_data/survey_axes.csv --preview-rows 2
+uv run cn-geo-bridge inspect-table sample_data/crs_preflight_sample.xlsx --sheet Zone35
+uv run cn-geo-bridge reproject sample_data/survey_axes.csv output/degrees.csv --x-col Y --y-col X --source-crs EPSG:4523 --target-crs EPSG:4490 --justification "Synthetic sample uses CGCS2000 3-degree zone 35"
 ```
 
 单值示例得到 `104.39588889`。两个清洗样例各有一行故意出错。批量命令成功后仍需查看 `failed_rows`、`failed_records` 或 `blocking_issues`。  
 The single value yields `104.39588889`. Each coordinate table includes one intentional failure. A completed report can contain rejected rows or CRS blockers. Check the fields above. Invalid single values return exit code 1 with JSON.
 
+### 先检查，再转换 / Inspect before transforming
+
+`inspect-table` 默认预览 5 行，可用 `--preview-rows 0` 隐藏行预览，字段样本仍会返回。候选列只依据表头。<br>
+The preview accepts 0–50 rows. Each column still includes up to three samples, even at zero. Check `warnings`, `candidate_columns` and `omitted_rows`. Use `--source-encoding gbk` for known GBK input, `--sheet` for Excel or `--layer` for GeoPackage. Review conflicting sidecars or ambiguous text before exporting.
+
+仅在确认原始资料的坐标系与轴顺序后使用 `reproject`。示例依据仅适用于合成样本。<br>
+Use the justification above only for this synthetic example. For real work, provide evidence for both CRSs from project records. Supply the same input and output extension. CSV and XLSX retain the source columns and append `x_reproj,y_reproj` (change with `--out-x-col` and `--out-y-col`). Excel keeps the other sheets. GPKG transforms the geometry of one selected layer, defaulting to the first. The new file contains only that layer. Any blocker aborts the export.
+
+查看 `max_roundtrip_error` 和 `source_units`。残差很小也不能证明坐标系选择正确。<br>
+Check the maximum XY distance after inverse transformation in source units. A small residual measures numerical consistency. Always verify the CRS independently.
+
 ## MCP 客户端 / MCP clients
+
+两个入口均支持 `--profile`，命令行参数优先于环境变量 `CN_GEO_MCP_PROFILE`，默认 `core`。<br>
+Both launchers accept `core`, `gis`, `hydrogeo` or `all`. An explicit flag overrides `CN_GEO_MCP_PROFILE`. The default is `core`. All four profiles expose the same six tools in 0.3.0.
+
+```sh
+uv run cn-geo-bridge mcp --profile gis
+uv run cn-geo-bridge-mcp --profile hydrogeo
+```
 
 在 Claude Desktop、Cursor 或 T3 Code 中选择一种 stdio 配置。替换项目绝对路径，确保客户端能找到 uv。工具调用建议使用绝对文件路径。  
 Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace the checkout path and make uv available on the client's PATH. Use absolute data paths. For clients with a server form, enter the same command and arguments.
@@ -49,15 +73,16 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["cn-geo-bridge", "mcp"]
+      "args": ["cn-geo-bridge@0.3.0", "mcp", "--profile", "core"]
     }
   }
 }
 ```
 
-也可以在命令行直接零安装体验 / Try the CLI directly without installing:
+也可以在命令行直接零安装体验 / Try the CLI directly. Replace the sample path with a local table if running outside the checkout.
 
 ```sh
+uvx cn-geo-bridge@0.3.0 inspect-table sample_data/survey_axes.csv
 uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 ```
 
@@ -84,12 +109,25 @@ uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
    Check the Zone35 sheet of `crs_preflight_sample.xlsx` in E,N order. Report the zone, warnings and missing evidence. Leave the source CRS unset unless documented.
 3. 把 `cass_points_sample.dat` 严格转换为新的 `points.csv`，再预检输出的 E、N 列。告诉我转换点数和还需确认的投影信息。<br>
    Convert `cass_points_sample.dat` in strict mode to a new `points.csv`, then preflight its E,N columns. Report the point count and any projection details I still need to confirm.
+4. 检查 `survey_axes.csv` 的候选列，再按 Y、X 顺序转换这份合成样本。<br>
+   Inspect `survey_axes.csv` with `inspect_table`. This synthetic fixture uses CGCS2000 3-degree zone 35. Use `reproject_coords` with `x_col="Y"`, `y_col="X"`, EPSG:4523 to EPSG:4490 and a separate output CSV. Report counts and the maximum residual.
 
 `crs-check --sheet` 与 MCP `crs_preflight_check` 的 `sheet_name` 支持表名或从 0 开始的序号，默认第一张表。CSV/XLSX 默认读取 `lon,lat`，缺少该组合时尝试 `E,N`。若测量表中 X 为北坐标、Y 为东坐标，请用 `--x-col Y --y-col X`。<br>
 Select one XLSX sheet by name or zero-based index (default 0). Use numeric coordinates in longitude/Easting then latitude/Northing order. CSV/XLSX headers default to `lon,lat` with an `E,N` fallback. For survey X=Northing and Y=Easting, set `x_col="Y"` and `y_col="X"`. Check `warnings` and `blocking_issues` before relying on `ready_for_reprojection`.
 
-四个工具都提供安全提示和结构化输出模式。预检只读，三个导出工具可在确认后覆盖独立目标文件，仅坐标清洗可选调用模型。<br>
-All four tools publish MCP safety annotations and typed JSON output schemas. Preflight is read-only. Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
+MCP 参数示例 / Example arguments for `reproject_coords` using pairs (up to 500). For a file, replace `coords` with both `input_path` and `output_path`.
+
+```json
+{
+  "coords": [[35500120.123, 3389010.456]],
+  "source_crs": "EPSG:4523",
+  "target_crs": "EPSG:4490",
+  "crs_justification": "Synthetic Zone35 fixture with prefixed CGCS2000 Eastings"
+}
+```
+
+六个工具都提供安全提示和结构化输出模式。表格检查和坐标预检只读，四个导出工具可在确认后覆盖独立目标文件，仅坐标清洗可选调用模型。<br>
+All six tools publish MCP safety annotations and typed JSON output schemas. Inspection and preflight are read-only. Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
 
 ## 可选本地转写 / Optional local transcription
 

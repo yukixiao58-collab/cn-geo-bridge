@@ -15,6 +15,9 @@ from cn_geo_bridge.models import (
     EncodingFixReport,
     McpCassBridgeReport,
     McpCsvCleanReport,
+    ReprojectCoordsResult,
+    ReprojectFileReport,
+    TableInspectReport,
 )
 
 DATA = Path(__file__).resolve().parents[1] / "sample_data"
@@ -212,16 +215,22 @@ def test_excel_fallback_and_same_file_guard(tmp_path, monkeypatch, capsys):
     assert source.read_bytes() == original
 
 
-def test_mcp_metadata() -> None:
+@pytest.mark.parametrize("profile", ["core", "gis", "hydrogeo", "all"])
+def test_mcp_metadata(profile) -> None:
     expected = {
         "clean_dirty_coords": ((False, True, False, True), [CoordParseResult, McpCsvCleanReport]),
         "cass_dat_bridge": ((False, True, False, False), [McpCassBridgeReport]),
         "fix_cn_encoding": ((False, True, False, False), [EncodingFixReport]),
         "crs_preflight_check": ((True, False, True, False), [CrsPreflightReport]),
+        "inspect_table": ((True, False, True, False), [TableInspectReport]),
+        "reproject_coords": (
+            (False, True, False, False),
+            [ReprojectCoordsResult, ReprojectFileReport],
+        ),
     }
 
     async def inspect() -> None:
-        async with Client(mcp_server.mcp) as client:
+        async with Client(mcp_server.create_mcp_server(profile)) as client:
             tools = await client.list_tools()
             assert {tool.name for tool in tools} == expected.keys()
             for tool in tools:
@@ -271,6 +280,8 @@ def test_mcp(tmp_path):
                 "cass_dat_bridge",
                 "fix_cn_encoding",
                 "crs_preflight_check",
+                "inspect_table",
+                "reproject_coords",
             }
             result = await client.call_tool("clean_dirty_coords", {"raw": DMS})
             assert result.structured_content.keys() == CoordParseResult.model_fields.keys()
@@ -336,7 +347,109 @@ def test_cli_raw_and_errors(capsys):
 
 
 def test_stdio_entry(monkeypatch):
+    monkeypatch.delenv("CN_GEO_MCP_PROFILE", raising=False)
     started = []
     monkeypatch.setattr(mcp_server.mcp, "run", lambda: started.append(True))
     assert cli.main(["mcp"]) == 0
     assert started == [True]
+
+
+@pytest.mark.parametrize("standalone", [True, False])
+def test_profile_precedence(standalone, monkeypatch, capsys):
+    started = []
+    monkeypatch.setattr(mcp_server, "run_server", started.append)
+
+    def launch(*args):
+        if standalone:
+            mcp_server.main(args)
+        else:
+            assert cli.main(["mcp", *args]) == 0
+
+    monkeypatch.delenv("CN_GEO_MCP_PROFILE", raising=False)
+    launch()
+    monkeypatch.setenv("CN_GEO_MCP_PROFILE", "hydrogeo")
+    launch()
+    launch("--profile", "gis")
+    monkeypatch.setenv("CN_GEO_MCP_PROFILE", "unknown")
+    launch("--profile", "all")
+    for argv in ([], ["--profile", "bogus"]):
+        with pytest.raises(SystemExit, match="2"):
+            launch(*argv)
+        assert "Invalid profile" in capsys.readouterr().err
+    assert started == ["core", "hydrogeo", "gis", "all"]
+    with pytest.raises(ValueError, match="Invalid profile"):
+        mcp_server.create_mcp_server("unknown")
+
+
+def test_inspect_and_reproject_commands(tmp_path, capsys):
+    path = str(DATA / "crs_preflight_sample.xlsx")
+    assert cli.main(["inspect-table", path, "--sheet", "1", "--preview-rows", "0"]) == 0
+    table = json.loads(capsys.readouterr().out)
+    assert table["omitted_rows"] == 5 and table["active_sheet"] == "Zone35"
+    assert (
+        cli.main(
+            [
+                "reproject",
+                path,
+                str(tmp_path / "cli.xlsx"),
+                "--sheet",
+                "Zone35",
+                "--source-crs",
+                "EPSG:4523",
+                "--target-crs",
+                "EPSG:4490",
+                "--justification",
+                "sample control sheet",
+                "--out-x-col",
+                "east",
+                "--out-y-col",
+                "north",
+            ]
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["transformed_records"] == 5 and report["out_x_col"] == "east"
+
+    async def check():
+        async with Client(mcp_server.create_mcp_server("gis")) as client:
+            args = dict(input_path=path, sheet_name=1, preview_rows=0)
+            assert (await client.call_tool("inspect_table", args)).structured_content == table
+            for limit in (-1, 51):
+                args["preview_rows"] = limit
+                assert (
+                    await client.call_tool("inspect_table", args, raise_on_error=False)
+                ).is_error
+            opts = dict(
+                source_crs="EPSG:4523",
+                target_crs="EPSG:4490",
+                crs_justification="sample control sheet",
+            )
+            files = dict(
+                input_path=path,
+                output_path=str(tmp_path / "mcp.xlsx"),
+                sheet_name=1,
+                out_x_col="east",
+                out_y_col="north",
+            )
+            out = await client.call_tool("reproject_coords", opts | files)
+            assert out.structured_content == report | {"output_path": files["output_path"]}
+            pairs = dict(coords=[[35500000, 0]])
+            result = (await client.call_tool("reproject_coords", opts | pairs)).structured_content
+            assert result["transformed_coords"][0] == pytest.approx([105, 0])
+            assert result["max_roundtrip_error"] < 1e-3
+            assert result.keys() == ReprojectCoordsResult.model_fields.keys()
+            for invalid in (
+                {},
+                {"input_path": path},
+                pairs | files,
+                pairs | {"output_path": "unused.csv"},
+                pairs | {"crs_justification": " "},
+                {"coords": [[35500000, 0]] * 501},
+                {"coords": [[35500000, True]]},
+            ):
+                assert (
+                    await client.call_tool("reproject_coords", opts | invalid, raise_on_error=False)
+                ).is_error
+
+    asyncio.run(check())

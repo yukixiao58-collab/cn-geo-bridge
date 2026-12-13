@@ -3,6 +3,21 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [0.3.0] - 2026-12-14
+
+- Add read-only `inspect_table` and `inspect-table` for CSV, XLSX, CASS DAT,
+  GeoPackage and Shapefile. Report encoding, nulls, sample values, possible
+  survey fields, sheets, layers, CRS and geometry types.
+- Add `reproject_coords_file`, CLI `reproject` and MCP `reproject_coords`.
+  Require documented CRS choices, preflight the batch and measure the maximum
+  round-trip error. Publish CSV, XLSX and single-layer GeoPackage exports atomically.
+  Preserve the original in-memory Python API.
+- Support `--profile core|gis|hydrogeo|all` and `CN_GEO_MCP_PROFILE` on both
+  stdio launchers. All profiles expose six tools with typed schemas and safety hints.
+  The profile registry uses FastMCP 3+ tool metadata.
+- Add a synthetic Chinese X/Y survey table and regression tests for read-only
+  inspection, attribute preservation, coordinate accuracy and blocked exports.
+
 ## [0.2.1] - 2026-12-13
 
 - Publish MCP safety annotations, parameter guidance and typed JSON schemas
@@ -45,6 +60,7 @@ All notable changes to `cn-geo-bridge` are documented in this file.
   - FastMCP stdio server (`cn-geo-bridge-mcp`) and `argparse` CLI (`cn-geo-bridge`).
   - Desensitized synthetic sample files in `sample_data/`, 191 `pytest` tests (`-W error`), `ruff` linting, GitHub Actions CI (Ubuntu & Windows, Python 3.11 & 3.12), PyPI Trusted Publishing workflow, MIT License, and bilingual Chinese + English documentation (`README.md`, `VALIDATION.md`).
 
+[0.3.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.3.0
 [0.2.1]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.2.1
 [0.2.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.2.0
 [0.1.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.1.0

@@ -121,3 +121,74 @@ class CrsPreflightReport(BaseModel):
     ready_for_reprojection: bool
     warnings: list[str] = Field(default_factory=list)
     blocking_issues: list[str] = Field(default_factory=list)
+
+
+class ColumnSummary(BaseModel):
+    """Counts and up to three short examples from one field."""
+
+    name: str
+    non_null_count: int = 0
+    null_count: int = 0
+    sample_values: list[str] = Field(default_factory=list, max_length=3)
+
+
+class CandidateColumns(BaseModel):
+    """Header matches only. Survey axis conventions still require verification."""
+
+    id_columns: list[str] = Field(default_factory=list)
+    x_or_lon_columns: list[str] = Field(default_factory=list)
+    y_or_lat_columns: list[str] = Field(default_factory=list)
+    z_or_elevation_columns: list[str] = Field(default_factory=list)
+    depth_columns: list[str] = Field(default_factory=list)
+
+
+class TableInspectReport(BaseModel):
+    """Read-only metadata, attribute summaries and a bounded row preview."""
+
+    input_path: str
+    file_format: Literal["csv", "xlsx", "dat", "gpkg", "shp"]
+    detected_encoding: str | None = None
+    encoding_confidence: float | None = None
+    sheet_names: list[str] = Field(default_factory=list)
+    active_sheet: str | None = None
+    layer_names: list[str] = Field(default_factory=list)
+    active_layer: str | None = None
+    crs: str | None = None
+    geometry_types: list[str] = Field(default_factory=list)
+    row_count: int = 0
+    columns: list[ColumnSummary] = Field(default_factory=list)
+    candidate_columns: CandidateColumns = Field(default_factory=CandidateColumns)
+    preview_rows: list[dict[str, str | None]] = Field(default_factory=list, max_length=50)
+    omitted_rows: int = 0
+    warnings: list[str] = Field(default_factory=list)
+
+
+class _ReprojectionReport(BaseModel):
+    """Verified CRS pair and maximum XY residual in source units."""
+
+    source_crs: str
+    target_crs: str
+    source_units: str
+    target_units: str
+    total_records: int
+    max_roundtrip_error: float
+    preflight: CrsPreflightReport
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ReprojectFileReport(_ReprojectionReport):
+    """Summary of one atomic export. Invalid records abort the whole export."""
+
+    input_path: str
+    output_path: str
+    file_format: Literal["csv", "xlsx", "gpkg"]
+    transformed_records: int
+    failed_records: int = 0
+    out_x_col: str | None
+    out_y_col: str | None
+
+
+class ReprojectCoordsResult(_ReprojectionReport):
+    """Transformed XY pairs in input order."""
+
+    transformed_coords: list[tuple[float, float]]
