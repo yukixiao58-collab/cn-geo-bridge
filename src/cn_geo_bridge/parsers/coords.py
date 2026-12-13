@@ -2,6 +2,7 @@
 
 import csv
 import re
+from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -31,6 +32,8 @@ _COORD = re.compile(
     re.VERBOSE,
 )
 _OUTPUT_COLUMNS = ["lon_dd", "lat_dd", "parse_status", "parse_error"]
+SYNTAX_ERROR = "Expected a DD, DM or DMS coordinate"
+Normalizer = Callable[[str], str]
 
 
 def clean_dirty_coords(raw: str) -> CoordParseResult:
@@ -53,7 +56,7 @@ def _parse_coord(raw: str, axis: Literal["lon", "lat"] | None) -> CoordParseResu
         value = value.replace(label, direction)
     match = _COORD.fullmatch(value)
     if not match:
-        return fail("Expected a DD, DM or DMS coordinate")
+        return fail(SYNTAX_ERROR)
     if match["prefix"] and match["suffix"]:
         return fail("Specify only one hemisphere")
     hemisphere = match["prefix"] or match["suffix"]
@@ -91,10 +94,17 @@ def _parse_coord(raw: str, axis: Literal["lon", "lat"] | None) -> CoordParseResu
 
 
 def _clean_row(
-    index: int, record: dict[str, str], lon_col: str, lat_col: str, id_col: str
+    index: int, record: dict[str, str], lon_col: str, lat_col: str, id_col: str,
+    normalize: Normalizer | None = None,
 ) -> CsvCleanRow:
-    lon = _parse_coord(record[lon_col], "lon")
-    lat = _parse_coord(record[lat_col], "lat")
+    def parse(raw: str, axis: Literal["lon", "lat"]) -> CoordParseResult:
+        result = _parse_coord(raw, axis)
+        if normalize and result.error == SYNTAX_ERROR:
+            result = _parse_coord(normalize(raw), axis).model_copy(update={"raw": raw})
+        return result
+
+    lon = parse(record[lon_col], "lon")
+    lat = parse(record[lat_col], "lat")
     errors = [
         f"{column}: {result.error}"
         for column, result in ((lon_col, lon), (lat_col, lat))
@@ -127,6 +137,7 @@ def clean_coords_csv(
     lat_col: str = "lat",
     id_col: str = "id",
     overwrite: bool = False,
+    normalize: Normalizer | None = None,
 ) -> CsvCleanReport:
     """Append converted coordinates and diagnostics to a separate UTF-8 CSV."""
     source, target = Path(input_path), Path(output_path)
@@ -146,7 +157,7 @@ def clean_coords_csv(
             writer = csv.DictWriter(out, fieldnames=[*header, *_OUTPUT_COLUMNS])
             writer.writeheader()
             for index, record in enumerate(reader, start=1):
-                row = _clean_row(index, record, lon_col, lat_col, id_col)
+                row = _clean_row(index, record, lon_col, lat_col, id_col, normalize)
                 rows.append(row)
                 writer.writerow({
                     **record, "lon_dd": row.lon_dd, "lat_dd": row.lat_dd,
@@ -180,6 +191,7 @@ def clean_coords_excel(
     lat_col: str = "lat",
     id_col: str = "id",
     overwrite: bool = False,
+    normalize: Normalizer | None = None,
 ) -> CsvCleanReport:
     """Clean one worksheet selected by name or zero-based index."""
     source, target = Path(input_path), Path(output_path)
@@ -208,7 +220,8 @@ def clean_coords_excel(
     output: list[list[object]] = [[*header, *_OUTPUT_COLUMNS]]
     for index, cells in enumerate(values, 1):
         strings = [_cell_text(cell) for cell in cells]
-        row = _clean_row(index, dict(zip(header, strings, strict=True)), lon_col, lat_col, id_col)
+        row = _clean_row(index, dict(zip(header, strings, strict=True)), lon_col, lat_col,
+                         id_col, normalize)
         rows.append(row)
         original = cells if dst == ".xlsx" else strings
         output.append([*original, row.lon_dd, row.lat_dd, row.status, row.error])

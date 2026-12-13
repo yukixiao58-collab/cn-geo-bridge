@@ -159,3 +159,42 @@ back to E,N. Invalid CSV coordinate values or rejected DAT records fail the
 inspection. Vector input uses the default layer and one XY representative
 point per nonempty geometry. The layer CRS supplies a missing declaration.
 Preflight writes no files. Reprojection returns new XY pairs in memory.
+
+# Step 5 verification — CLI, MCP and optional transcription
+
+From the checkout root, run `uv sync`, `uv lock --check`,
+`uv run cn-geo-bridge --help` and `uv run pytest -W error -v`.
+The final run passed all 191 cases (172 existing and 19 in
+`tests/test_mcp_and_cli.py`) with warnings treated as errors.
+Both README stdio configurations were also started from a Python FastMCP
+client. Each returned exactly the four MVP tools via list_tools.
+
+## What the tests check
+
+- Configuration priority across CLI overrides, process variables, dotenv
+  aliases and Ollama defaults. MockTransport checks the request, handling
+  of borrowed and owned clients, and zero requests on deterministic hits.
+- A mock transcription of 东经一百零四度二十三分四十五点二秒 yields
+  `104°23'45.2"E`. The Python parser computes 104.39588889 and retains
+  the original string. Invalid minutes, refusal, missing content, malformed
+  choices, timeout and HTTP 500 all produce structured failures.
+- `sample_data/coord_transcription_sample.csv` exercises transcription and
+  rejection of a mock latitude just beyond 90° before rounding. The Excel
+  sample verifies that only the unrecognized cell is sent for transcription.
+- The in-process FastMCP client checks tool names, structured reports,
+  mutually exclusive inputs, existing target protection and source bytes.
+  CLI tests check JSON, exit codes, sheet names and indices, the stdio entry
+  point and same-file rejection even with explicit overwrite.
+
+## Final MVP boundaries
+
+Fallback is off by default. Blank values, recognized out-of-range numbers
+and axis errors do not trigger it. Only unrecognized coordinate text goes to
+the selected endpoint. Tests require no running model and make no claim
+about live Ollama accuracy. A syntactically valid mistranscription may pass
+numeric checks. Compare results against original fields before use.
+
+The CLI returns 1 for an invalid single coordinate or a processing error.
+A completed batch or preflight report can contain errors or blockers even
+when the command returns 0. MCP exposes no reprojection or general GIS tool.
+The earlier format, CRS and separate-output restrictions still apply.

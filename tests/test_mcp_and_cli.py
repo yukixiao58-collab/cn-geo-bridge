@@ -1,0 +1,209 @@
+"""Offline integration checks for the public entry points."""
+
+import asyncio
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from fastmcp import Client
+
+from cn_geo_bridge import LLMConfig, clean_dirty_coords_with_fallback, cli, llm, mcp_server
+
+DATA = Path(__file__).resolve().parents[1] / "sample_data"
+RAW = "东经一百零四度二十三分四十五点二秒"
+DMS = """104°23'45.2"E"""
+CASES = [
+    ("clean-coords", "clean_dirty_coords", "dirty_coords_sample.csv", "clean.csv", "cleaned_rows", 4),
+    ("clean-coords", "clean_dirty_coords", "messy_coords_sample.xlsx", "clean.xlsx", "failed_rows", 1),
+    ("cass-bridge", "cass_dat_bridge", "cass_points_sample.dat", "points.csv", "converted_records", 5),
+    ("fix-encoding", "fix_cn_encoding", "gbk_survey_points.csv", "utf8.csv", "row_count", 5),
+    ("crs-check", "crs_preflight_check", "cgcs2000_zone35_sample.csv", None, "detected_zone_numbers", [35]),
+]
+
+
+def test_config(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for prefix in ("CN_GEO_LLM_", "OPENAI_"):
+        for key in ("BASE_URL", "API_KEY", "MODEL"):
+            monkeypatch.delenv(prefix + key, raising=False)
+    config = LLMConfig.from_env()
+    assert (config.base_url, config.api_key, config.model, config.timeout_seconds) == (
+        "http://localhost:11434/v1", "ollama", "qwen2.5:7b", 15.0,
+    )
+    path = tmp_path / ".env"
+    path.write_text("CN_GEO_LLM_MODEL=file\nOPENAI_API_KEY=test\nOPENAI_BASE_URL=http://file",
+                    encoding="utf-8")
+    assert LLMConfig.from_env(env_file=path) == LLMConfig(
+        model="file", api_key="test", base_url="http://file",
+    )
+    monkeypatch.setenv("OPENAI_MODEL", "process")
+    assert LLMConfig.from_env().model == "process"
+    monkeypatch.setenv("CN_GEO_LLM_MODEL", "preferred")
+    assert LLMConfig.from_env().model == "preferred"
+    assert LLMConfig.from_env(model="cli", api_key="cli", base_url="http://cli") == (
+        LLMConfig(model="cli", api_key="cli", base_url="http://cli")
+    )
+
+
+def test_transcription_opt_in_and_deterministic_first():
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": f" {DMS}\n"}}]})
+
+    config = LLMConfig(base_url="http://local/v1/", model="mock", api_key="test")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        assert not clean_dirty_coords_with_fallback(RAW, client=client).success
+        options = dict(client=client, use_llm_fallback=True, llm_config=config)
+        assert clean_dirty_coords_with_fallback(DMS, **options).success
+        assert not clean_dirty_coords_with_fallback("104°99'", **options).success
+        assert len(calls) == 0
+        result = clean_dirty_coords_with_fallback(RAW, **options)
+        assert not client.is_closed
+    assert result.success and result.raw == RAW and result.decimal_degrees == 104.39588889
+    assert result.format_detected == "dms"
+    request, = calls
+    assert str(request.url) == "http://local/v1/chat/completions"
+    assert request.headers["Authorization"] == "Bearer test"
+    body = json.loads(request.content)
+    assert body["temperature"] == 0 and body["model"] == "mock"
+    assert body["messages"][1] == {"role": "user", "content": RAW}
+    assert "Never calculate" in body["messages"][0]["content"]
+
+
+@pytest.mark.parametrize("reply", ["UNPARSEABLE", """104°99'00"E""", "500", "timeout", None, "bad"])
+def test_transcription_failure(reply):
+    def respond(request):
+        if reply == "timeout":
+            raise httpx.ReadTimeout("timeout", request=request)
+        if reply == "500":
+            return httpx.Response(500)
+        if reply == "bad":
+            return httpx.Response(200, json={"choices": []})
+        return httpx.Response(200, json={"choices": [{"message": {"content": reply}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        result = clean_dirty_coords_with_fallback(
+            RAW, use_llm_fallback=True, llm_config=LLMConfig(), client=client,
+        )
+    assert not result.success and result.error and result.raw == RAW
+    assert result.decimal_degrees is None and result.format_detected == "unparseable"
+
+
+def test_batch_transcription(tmp_path, monkeypatch, capsys):
+    source = DATA / "coord_transcription_sample.csv"
+    before = source.read_bytes()
+    calls = []
+
+    def transcribe(raw, config, *, client):
+        calls.append(raw)
+        assert config == LLMConfig(base_url="http://local", model="mock", api_key="test")
+        return DMS if raw == RAW else "90.000000001"
+
+    monkeypatch.setattr(llm, "normalize_coord_with_llm", transcribe)
+    assert cli.main(["clean-coords", str(source), str(tmp_path / "output.csv"), "--llm-fallback",
+                     "--llm-base-url", "http://local", "--llm-model", "mock", "--llm-api-key", "test"]) == 0
+    first, second = json.loads(capsys.readouterr().out)["rows"]
+    assert first["raw_lon"] == RAW and first["lon_dd"] == 104.39588889
+    assert second["lat_dd"] is None and "90" in second["error"]
+    assert calls == [RAW, second["raw_lat"]]
+    assert source.read_bytes() == before
+
+
+def test_owned_client_closed(monkeypatch):
+    def respond(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": DMS}}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(httpx, "Client", lambda: client)
+    assert llm.normalize_coord_with_llm(RAW, LLMConfig()) == DMS
+    assert client.is_closed
+
+
+def test_excel_fallback_and_same_file_guard(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "copy.xlsx"
+    original = (DATA / "messy_coords_sample.xlsx").read_bytes()
+    source.write_bytes(original)
+    assert cli.main(["clean-coords", str(source), str(source), "--overwrite"]) == 1
+    assert source.read_bytes() == original
+    calls = []
+
+    def refuse(raw, config, *, client):
+        calls.append(raw)
+        return "UNPARSEABLE"
+
+    monkeypatch.setattr(llm, "normalize_coord_with_llm", refuse)
+    assert cli.main(["clean-coords", str(source), str(tmp_path / "new.csv"),
+                     "--sheet", "0", "--llm-fallback"]) == 0
+    assert json.loads(capsys.readouterr().out)["failed_rows"] == 1
+    assert calls == ["待补测"]
+    assert source.read_bytes() == original
+
+
+def test_mcp(tmp_path):
+    async def exercise():
+        async with Client(mcp_server.mcp) as client:
+            assert {tool.name for tool in await client.list_tools()} == {
+                "clean_dirty_coords", "cass_dat_bridge", "fix_cn_encoding", "crs_preflight_check",
+            }
+            result = await client.call_tool("clean_dirty_coords", {"raw": DMS})
+            assert result.structured_content["decimal_degrees"] == 104.39588889
+            result = await client.call_tool("crs_preflight_check", {"coords": [[104, 30]]})
+            assert result.structured_content["sample_count"] == 1
+            for _, tool, filename, output, key, expected in CASES:
+                source = DATA / filename
+                before = source.read_bytes()
+                args = {"input_path": str(source)}
+                if output:
+                    args["output_path"] = str(tmp_path / output)
+                result = await client.call_tool(tool, args)
+                assert result.structured_content[key] == expected
+                if output:
+                    target = tmp_path / output
+                    written = target.read_bytes()
+                    assert written
+                    retry = await client.call_tool(tool, args, raise_on_error=False)
+                    assert retry.is_error and target.read_bytes() == written
+                assert before == source.read_bytes()
+            for tool, args in [
+                ("clean_dirty_coords", {}), ("clean_dirty_coords", {"raw": DMS, "input_path": "a"}),
+                ("crs_preflight_check", {"coords": [[1, 2]], "input_path": "a"}),
+                ("crs_preflight_check", {}),
+            ]:
+                assert (await client.call_tool(tool, args, raise_on_error=False)).is_error
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("command,tool,filename,output,key,expected", CASES)
+def test_cli_files(command, tool, filename, output, key, expected, tmp_path, capsys):
+    source = DATA / filename
+    before = source.read_bytes()
+    args = [command, str(source)]
+    if output:
+        args.append(str(tmp_path / output))
+    if filename.endswith(".xlsx"):
+        args.extend(["--sheet", "测点"])
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)[key] == expected
+    if output:
+        assert (tmp_path / output).stat().st_size
+    assert source.read_bytes() == before
+
+
+def test_cli_raw_and_errors(capsys):
+    assert cli.main(["clean-coords", "--raw", DMS]) == 0
+    assert json.loads(capsys.readouterr().out)["decimal_degrees"] == 104.39588889
+    assert cli.main(["clean-coords", "--raw", RAW]) != 0
+    assert json.loads(capsys.readouterr().out)["raw"] == RAW
+    assert cli.main(["clean-coords", "missing.csv"]) != 0
+    assert "output_path" in capsys.readouterr().err
+
+
+def test_stdio_entry(monkeypatch):
+    started = []
+    monkeypatch.setattr(mcp_server.mcp, "run", lambda: started.append(True))
+    assert cli.main(["mcp"]) == 0
+    assert started == [True]

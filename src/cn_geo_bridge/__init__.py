@@ -1,5 +1,6 @@
 """Public coordinate cleaning, CASS conversion and encoding repair API."""
 
+from .llm import LLMConfig, clean_dirty_coords_with_fallback
 from .models import (
     CassBridgeReport, CassPoint, CassRowError, CoordParseResult, CsvCleanReport, CsvCleanRow,
     CrsPreflightReport, EncodingFixReport,
@@ -14,6 +15,7 @@ from .validators import (
 )
 
 __all__ = [
+    "LLMConfig", "clean_dirty_coords_with_fallback",
     "CrsPreflightReport", "crs_preflight_check", "crs_preflight_check_file",
     "get_cached_transformer", "reproject_coords",
     "CassBridgeReport", "CassPoint", "CassRowError", "cass_dat_bridge",
