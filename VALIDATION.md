@@ -77,3 +77,49 @@ GeoPackage output without transforming coordinates. Unknown CRS stays unset.
 Confirm replacement before using `overwrite=True`, which replaces the whole
 output file. Step 2 excludes CRS preflight, encoding repair (tool 3), Excel,
 LLM calls, CLI and MCP server support.
+
+# Step 3 verification — encoding repair and Excel coordinates
+
+Run `uv sync`, `uv lock --check` and `uv run pytest -W error -v` from the project
+root. To focus on Step 3, run the encoding tests and the Excel cases in
+`tests/test_clean_dirty_coords.py`.
+
+## What the tests check
+
+- `sample_data/gbk_survey_points.csv` contains five synthetic GBK records.
+  Both automatic detection and an explicit source encoding preserve the Chinese
+  headers, rock descriptions and depth strings. Tests also cover UTF-8 with
+  and without BOM, ASCII, GB2312, GB18030, short labels and quoted newlines.
+- Tests generate GBK Shapefiles with no .cpg and with an incorrect UTF-8
+  declaration. They check the conflict warning, exact attribute values,
+  an 11-byte DBF field name, geometry, CRS and unchanged input sidecars.
+  Other cases cover deleted records, truncated DBF input, unknown CRS,
+  attribute-only CSV, custom layer names and FID/geom name collisions.
+- `sample_data/messy_coords_sample.xlsx` has five synthetic points on the
+  worksheet 测点. Numeric DD, ASCII DMS, full-width DMS and Chinese DMS
+  succeed. ZK05 reports both invalid minutes and 待补测. Tests check both
+  output formats, worksheet names and indices, custom columns, tiny numbers,
+  booleans, missing values, duplicate headers and reserved output names.
+- Tests compare source bytes, reject aliases and unapproved replacement,
+  and verify an existing target survives invalid input or a failed staged write.
+
+## Boundaries
+
+`fix_cn_encoding` prefers valid UTF-8. GB encodings overlap and detection is
+heuristic. A short GB18030-compatible CJK fallback receives confidence 0.85.
+Use `source_encoding` for a known encoding. A manual choice reports 1.0.
+Transcoding cannot recover text already lost or corrupted in valid UTF-8.
+CSV assumes comma delimiters and a nonempty header. Output uses UTF-8 without
+a BOM and LF record separators.
+
+Default names end in `_utf8.csv` for CSV and `_fixed.gpkg` for Shapefiles.
+Detection reads DBF field names and live character fields. GeoPackage avoids
+further field-name truncation but cannot restore names already shortened.
+No reprojection occurs. Choosing CSV discards geometry and CRS.
+
+`clean_coords_excel` reads one .xlsx worksheet by zero-based index or name.
+It exports values only, using cached formula results when available. Uncached
+formulas may read as blank. Formatting, formulas and other sheets are omitted.
+The coordinate rules and reserved columns match Step 1. Both new functions
+validate in memory and stage outputs separately. Confirm replacement before
+passing `overwrite=True`, which replaces the entire separate output file.

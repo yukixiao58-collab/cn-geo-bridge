@@ -1,11 +1,15 @@
-"""Deterministic coordinate conversion and UTF-8 CSV cleaning."""
+"""Deterministic coordinate conversion and CSV/Excel cleaning."""
 
 import csv
 import re
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
+import openpyxl
+
+from ._output import check_target, staged_output
 from ..models import CoordParseResult, CsvCleanReport, CsvCleanRow
 
 _LABELS = {"东经": "E", "西经": "W", "北纬": "N", "南纬": "S"}
@@ -86,6 +90,35 @@ def _parse_coord(raw: str, axis: Literal["lon", "lat"] | None) -> CoordParseResu
     )
 
 
+def _clean_row(
+    index: int, record: dict[str, str], lon_col: str, lat_col: str, id_col: str
+) -> CsvCleanRow:
+    lon = _parse_coord(record[lon_col], "lon")
+    lat = _parse_coord(record[lat_col], "lat")
+    errors = [
+        f"{column}: {result.error}"
+        for column, result in ((lon_col, lon), (lat_col, lat))
+        if not result.success
+    ]
+    return CsvCleanRow(
+        row_index=index,
+        point_id=record.get(id_col, ""),
+        raw_lon=lon.raw,
+        raw_lat=lat.raw,
+        lon_dd=lon.decimal_degrees,
+        lat_dd=lat.decimal_degrees,
+        status="error" if errors else "ok",
+        error="; ".join(errors) or None,
+    )
+
+
+def _check_header(header: list[str], lon_col: str, lat_col: str) -> None:
+    if lon_col not in header or lat_col not in header:
+        raise ValueError(f"Required coordinate columns: {lon_col}, {lat_col}")
+    if len(set(header)) != len(header) or set(header).intersection(_OUTPUT_COLUMNS):
+        raise ValueError("Duplicate header or output column already present")
+
+
 def clean_coords_csv(
     input_path: str | Path,
     output_path: str | Path,
@@ -106,33 +139,14 @@ def clean_coords_csv(
     with source.open("r", encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, restval="")
         header = reader.fieldnames or []
-        if lon_col not in header or lat_col not in header:
-            raise ValueError(f"Required coordinate columns: {lon_col}, {lat_col}")
-        if len(set(header)) != len(header) or set(header).intersection(_OUTPUT_COLUMNS):
-            raise ValueError("Duplicate header or output column already present")
+        _check_header(header, lon_col, lat_col)
 
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("w" if overwrite else "x", encoding="utf-8", newline="") as out:
             writer = csv.DictWriter(out, fieldnames=[*header, *_OUTPUT_COLUMNS])
             writer.writeheader()
             for index, record in enumerate(reader, start=1):
-                lon = _parse_coord(record[lon_col], "lon")
-                lat = _parse_coord(record[lat_col], "lat")
-                errors = [
-                    f"{column}: {result.error}"
-                    for column, result in ((lon_col, lon), (lat_col, lat))
-                    if not result.success
-                ]
-                row = CsvCleanRow(
-                    row_index=index,
-                    point_id=record.get(id_col, ""),
-                    raw_lon=lon.raw,
-                    raw_lat=lat.raw,
-                    lon_dd=lon.decimal_degrees,
-                    lat_dd=lat.decimal_degrees,
-                    status="error" if errors else "ok",
-                    error="; ".join(errors) or None,
-                )
+                row = _clean_row(index, record, lon_col, lat_col, id_col)
                 rows.append(row)
                 writer.writerow({
                     **record, "lon_dd": row.lon_dd, "lat_dd": row.lat_dd,
@@ -144,3 +158,81 @@ def clean_coords_csv(
         input_path=str(source), output_path=str(target), total_rows=len(rows),
         cleaned_rows=len(rows) - failed, failed_rows=failed, rows=rows,
     )
+
+
+def _cell_text(value: object) -> str:
+    """Expand finite numbers without accepting booleans as coordinates."""
+    if value is None:
+        return ""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = Decimal(str(value))
+        if number.is_finite():
+            return format(number, "f")
+    return str(value)
+
+
+def clean_coords_excel(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    sheet_name: str | int = 0,
+    lon_col: str = "lon",
+    lat_col: str = "lat",
+    id_col: str = "id",
+    overwrite: bool = False,
+) -> CsvCleanReport:
+    """Clean one worksheet selected by name or zero-based index."""
+    source, target = Path(input_path), Path(output_path)
+    dst = target.suffix.lower()
+    if source.suffix.lower() != ".xlsx" or dst not in {".xlsx", ".csv"}:
+        raise ValueError("Expected .xlsx input and .xlsx or .csv output")
+    check_target(target, overwrite, source)
+    book = openpyxl.load_workbook(source, read_only=True, data_only=True)
+    try:
+        if isinstance(sheet_name, int):
+            if not 0 <= sheet_name < len(book.worksheets):
+                raise ValueError(f"Invalid worksheet index: {sheet_name}")
+            sheet = book.worksheets[sheet_name]
+        else:
+            if sheet_name not in book.sheetnames:
+                raise ValueError(f"Unknown worksheet: {sheet_name}")
+            sheet = book[sheet_name]
+        title = sheet.title
+        values = list(sheet.iter_rows(values_only=True))
+    finally:
+        book.close()
+
+    header = [_cell_text(cell) for cell in values.pop(0)] if values else []
+    _check_header(header, lon_col, lat_col)
+    rows: list[CsvCleanRow] = []
+    output: list[list[object]] = [[*header, *_OUTPUT_COLUMNS]]
+    for index, cells in enumerate(values, 1):
+        strings = [_cell_text(cell) for cell in cells]
+        row = _clean_row(index, dict(zip(header, strings, strict=True)), lon_col, lat_col, id_col)
+        rows.append(row)
+        original = cells if dst == ".xlsx" else strings
+        output.append([*original, row.lon_dd, row.lat_dd, row.status, row.error])
+
+    failed = sum(row.status == "error" for row in rows)
+    report = CsvCleanReport(
+        input_path=str(source), output_path=str(target), total_rows=len(rows),
+        cleaned_rows=len(rows) - failed, failed_rows=failed, rows=rows,
+    )
+    with staged_output(target, overwrite) as staged:
+        if dst == ".csv":
+            with staged.open("w", encoding="utf-8", newline="") as stream:
+                csv.writer(stream, lineterminator="\n").writerows(output)
+        else:
+            result = openpyxl.Workbook()
+            try:
+                worksheet = result.active
+                worksheet.title = title
+                for i, fields in enumerate(output, 1):
+                    for j, value in enumerate(fields, 1):
+                        cell = worksheet.cell(i, j, value)
+                        if isinstance(value, str):
+                            cell.data_type = "s"  # Keep literal text beginning with "=".
+                result.save(staged)
+            finally:
+                result.close()
+    return report

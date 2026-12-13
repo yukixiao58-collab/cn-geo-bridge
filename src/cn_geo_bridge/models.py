@@ -1,4 +1,4 @@
-"""Structured results for coordinate cleaning and CASS conversion."""
+"""Structured results for coordinate cleaning, CASS conversion and encoding repair."""
 
 from typing import Literal
 
@@ -69,3 +69,18 @@ class CassBridgeReport(BaseModel):
     failed_records: int
     crs: str | None = None
     errors: list[CassRowError] = Field(default_factory=list)
+
+
+class EncodingFixReport(BaseModel):
+    """Source encoding decision and exported attributes."""
+
+    input_path: str
+    output_path: str
+    input_format: Literal["csv", "shp"]
+    output_format: Literal["csv", "gpkg"]
+    detected_encoding: str
+    confidence: float
+    output_encoding: str = "utf-8"
+    row_count: int
+    column_names: list[str]
+    warnings: list[str] = Field(default_factory=list)
