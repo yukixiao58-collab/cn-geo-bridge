@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import geopandas as gpd
+import openpyxl
 import pytest
 from pyproj import CRS
 from shapely.geometry import Point, box
@@ -243,3 +244,73 @@ def test_bad_files(tmp_path: Path, filename: str, data: str) -> None:
     path.write_text(data, encoding="utf-8")
     with pytest.raises(ValueError):
         crs_preflight_check_file(path)
+
+
+WORKBOOK = SAMPLES / "crs_preflight_sample.xlsx"
+
+
+@pytest.mark.parametrize("sheet", [1, "Zone35"])
+def test_xlsx_sheet_and_fallback(sheet: str | int) -> None:
+    before = WORKBOOK.read_bytes()
+    report = crs_preflight_check_file(WORKBOOK)
+    assert report.sample_count == 2 and report.x_range == (105.25, 105.5)
+    assert report.y_range == (30.5, 30.75)
+    options = dict(declared_crs="EPSG:4523", target_crs="EPSG:4490", crs_justification=REASON)
+    projected = crs_preflight_check_file(WORKBOOK, sheet_name=sheet, **options)
+    assert projected.ready_for_reprojection and projected.detected_zone_numbers == [35]
+    assert projected == crs_preflight_check_file(SAMPLES / "cgcs2000_zone35_sample.csv", **options)
+    assert WORKBOOK.read_bytes() == before
+
+
+@pytest.mark.parametrize("sheet", [-1, 2, "missing", ""])
+def test_xlsx_missing_sheet(sheet: str | int) -> None:
+    with pytest.raises(ValueError, match="worksheet"):
+        crs_preflight_check_file(WORKBOOK, sheet_name=sheet)
+
+
+def _workbook(tmp_path: Path, *rows: tuple) -> Path:
+    path = tmp_path / "points.xlsx"
+    book = openpyxl.Workbook()
+    try:
+        for row in rows:
+            book.active.append(row)
+        book.save(path)
+    finally:
+        book.close()
+    return path
+
+
+def test_xlsx_survey_axes(tmp_path: Path) -> None:
+    path = _workbook(tmp_path, ("X", "Y"), (ZONE35[1], str(ZONE35[0])))
+    swapped = crs_preflight_check_file(path, x_col="X", y_col="Y")
+    assert "swapped" in swapped.warnings[0] and not swapped.ready_for_reprojection
+    assert crs_preflight_check_file(path, x_col="Y", y_col="X") == crs_preflight_check([ZONE35])
+
+
+@pytest.mark.parametrize("header", [("lon", "lon", "lat"), ("E", "N", "N"), ("lon", "N")])
+def test_xlsx_invalid_headers(tmp_path: Path, header: tuple[str, ...]) -> None:
+    path = _workbook(tmp_path, header, GEO)
+    with pytest.raises(ValueError, match="distinct, unique XLSX"):
+        crs_preflight_check_file(path)
+
+
+def test_xlsx_column_selection(tmp_path: Path) -> None:
+    path = _workbook(tmp_path, ("lon", "lat", "E", "N"), GEO + ZONE35)
+    assert crs_preflight_check_file(path) == crs_preflight_check([GEO])
+    for x_col in ("lat", "missing"):
+        with pytest.raises(ValueError, match="distinct, unique XLSX"):
+            crs_preflight_check_file(path, x_col=x_col)
+
+
+@pytest.mark.parametrize("value", [None, "", " ", "30N", True, "nan", "-inf", "1e999", "=10+20"])
+def test_xlsx_bad_cell(tmp_path: Path, value: object) -> None:
+    path = _workbook(tmp_path, ("lon", "lat"), GEO, (105, value))
+    with pytest.raises(ValueError, match="XLSX row 3.*finite.*lon, lat"):
+        crs_preflight_check_file(path)
+    path.rename(tmp_path / "closed.xlsx")
+
+
+@pytest.mark.parametrize("rows", [(), (("lon", "lat"),)])
+def test_xlsx_empty(tmp_path: Path, rows: tuple) -> None:
+    with pytest.raises(ValueError, match="columns|At least one"):
+        crs_preflight_check_file(_workbook(tmp_path, *rows))

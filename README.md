@@ -13,7 +13,7 @@ Local CLI and MCP server for Chinese survey and geology data. All four tools wor
 | `clean_dirty_coords` | `clean-coords` | 单值或 CSV/XLSX 经纬度清洗。Parse DD, DM and DMS into decimal degrees. |
 | `cass_dat_bridge` | `cass-bridge` | 南方 CASS DAT 与 CSV/GPKG 双向转换。Headerless DAT uses `ID,,E,N,Z` for empty codes. |
 | `fix_cn_encoding` | `fix-encoding` | 修复 CSV/SHP 中文编码。Export UTF-8 CSV or GeoPackage (default for SHP). |
-| `crs_preflight_check` | `crs-check` | 检查带号、坐标系依据和互联网地图偏移风险。Inspect zone prefixes, CRS evidence and GCJ-02/BD-09 risks. |
+| `crs_preflight_check` | `crs-check` | 预检 CSV、XLSX、DAT、GPKG、SHP 的带号与偏移风险。Inspect zone prefixes, CRS evidence and GCJ-02/BD-09 risks. |
 
 ## 快速开始 / Quickstart
 
@@ -31,6 +31,7 @@ uv run cn-geo-bridge cass-bridge sample_data/cass_points_sample.dat output/point
 uv run cn-geo-bridge cass-bridge output/points.csv output/points.dat
 uv run cn-geo-bridge fix-encoding sample_data/gbk_survey_points.csv output/utf8.csv
 uv run cn-geo-bridge crs-check sample_data/cgcs2000_zone35_sample.csv --x-col E --y-col N
+uv run cn-geo-bridge crs-check sample_data/crs_preflight_sample.xlsx --sheet Zone35
 ```
 
 单值示例得到 `104.39588889`。两个清洗样例各有一行故意出错。批量命令成功后仍需查看 `failed_rows`、`failed_records` 或 `blocking_issues`。  
@@ -73,6 +74,23 @@ uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 }
 ```
 
+### 对话示例 / Example requests
+
+以下示例假设客户端已知样例目录和输出目录的绝对路径。Give the client absolute paths to your sample and output directories first.
+
+1. 把 `messy_coords_sample.xlsx` 的“测点”表清洗到新的 `clean.csv`。不要调用模型。列出失败点号和原因，有省略行就告诉我。<br>
+   Clean the 测点 sheet in `messy_coords_sample.xlsx` into a new `clean.csv` with fallback off. List failed point IDs and reasons, and tell me if the preview omits rows.
+2. 只读预检 `crs_preflight_sample.xlsx` 的 Zone35 表，先读 E 再读 N。报告带号、警告和缺失的坐标系依据，不要猜测源坐标系。<br>
+   Check the Zone35 sheet of `crs_preflight_sample.xlsx` in E,N order. Report the zone, warnings and missing evidence. Leave the source CRS unset unless documented.
+3. 把 `cass_points_sample.dat` 严格转换为新的 `points.csv`，再预检输出的 E、N 列。告诉我转换点数和还需确认的投影信息。<br>
+   Convert `cass_points_sample.dat` in strict mode to a new `points.csv`, then preflight its E,N columns. Report the point count and any projection details I still need to confirm.
+
+`crs-check --sheet` 与 MCP `crs_preflight_check` 的 `sheet_name` 支持表名或从 0 开始的序号，默认第一张表。CSV/XLSX 默认读取 `lon,lat`，缺少该组合时尝试 `E,N`。若测量表中 X 为北坐标、Y 为东坐标，请用 `--x-col Y --y-col X`。<br>
+Select one XLSX sheet by name or zero-based index (default 0). Use numeric coordinates in longitude/Easting then latitude/Northing order. CSV/XLSX headers default to `lon,lat` with an `E,N` fallback. For survey X=Northing and Y=Easting, set `x_col="Y"` and `y_col="X"`. Check `warnings` and `blocking_issues` before relying on `ready_for_reprojection`.
+
+四个工具都提供安全提示和结构化输出模式。预检只读，三个导出工具可在确认后覆盖独立目标文件，仅坐标清洗可选调用模型。<br>
+All four tools publish MCP safety annotations and typed JSON output schemas. Preflight is read-only. Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
+
 ## 可选本地转写 / Optional local transcription
 
 1. 安装 Ollama，启动本地服务并下载模型。Start Ollama and run `ollama pull qwen2.5:7b` once before working offline.
@@ -100,7 +118,7 @@ Within each source, project variables take priority over `OPENAI_BASE_URL`, `OPE
 - Python 先解析，模型只转写无法识别的文本。数值计算和校验始终由 Python 完成。Python validates and computes every coordinate. Review transcriptions against the original because a plausible but incorrect value can pass range checks.
 - 预检不重投影，也不纠偏。重投影须提供明确的坐标系依据。北京54、西安80七参数转换不在 MVP 范围内。Preflight reports risks only. Reprojection requires documented CRS justification. Beijing54/Xi'an80 seven-parameter transformations are out of scope.
 
-详见 [验证记录 / Validation](VALIDATION.md) 与 [变更日志 / Changelog](CHANGELOG.md)。
+详见 [安全与隐私 / Security](SECURITY.md)、[贡献指南 / Contributing](CONTRIBUTING.md)、[验证记录 / Validation](VALIDATION.md) 与 [变更日志 / Changelog](CHANGELOG.md)。
 
 ## 0.2.0 批量处理说明 / Batch safeguards
 

@@ -22,13 +22,6 @@ def _parser() -> argparse.ArgumentParser:
     clean.add_argument("--lat-col", default="lat")
     clean.add_argument("--id-col", default="id")
     clean.add_argument(
-        "--sheet",
-        dest="sheet_name",
-        default=0,
-        type=lambda s: int(s) if s.isdecimal() else s,
-        help="Worksheet name or zero-based index",
-    )
-    clean.add_argument(
         "--llm-fallback",
         dest="use_llm_fallback",
         action="store_true",
@@ -63,7 +56,15 @@ def _parser() -> argparse.ArgumentParser:
         )
 
     check = commands.add_parser("crs-check", help="Inspect CRS risks without reprojection")
-    check.add_argument("input_path")
+    check.add_argument("input_path", help="CSV, XLSX, DAT, GPKG or SHP file")
+    for command in (clean, check):
+        command.add_argument(
+            "--sheet",
+            dest="sheet_name",
+            default=0,
+            type=lambda s: int(s) if s.isdecimal() else s,
+            help="XLSX worksheet name or zero-based index (default 0)",
+        )
     check.add_argument("--x-col", default="lon")
     check.add_argument("--y-col", default="lat")
     check.add_argument("--declared-crs")

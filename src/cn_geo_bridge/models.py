@@ -40,6 +40,12 @@ class CsvCleanReport(BaseModel):
     rows: list[CsvCleanRow]
 
 
+class McpCsvCleanReport(CsvCleanReport):
+    """Full batch counts with a bounded preview of cleaned rows."""
+
+    omitted_rows: int = 0
+
+
 class CassPoint(BaseModel):
     """Survey point in CASS field order."""
 
@@ -69,6 +75,12 @@ class CassBridgeReport(BaseModel):
     failed_records: int
     crs: str | None = None
     errors: list[CassRowError] = Field(default_factory=list)
+
+
+class McpCassBridgeReport(CassBridgeReport):
+    """Full conversion counts with a bounded preview of rejected records."""
+
+    omitted_errors: int = 0
 
 
 class EncodingFixReport(BaseModel):

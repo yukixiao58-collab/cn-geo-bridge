@@ -9,6 +9,13 @@ import pytest
 from fastmcp import Client
 
 from cn_geo_bridge import LLMConfig, clean_dirty_coords_with_fallback, cli, llm, mcp_server
+from cn_geo_bridge.models import (
+    CoordParseResult,
+    CrsPreflightReport,
+    EncodingFixReport,
+    McpCassBridgeReport,
+    McpCsvCleanReport,
+)
 
 DATA = Path(__file__).resolve().parents[1] / "sample_data"
 RAW = "东经一百零四度二十三分四十五点二秒"
@@ -205,6 +212,57 @@ def test_excel_fallback_and_same_file_guard(tmp_path, monkeypatch, capsys):
     assert source.read_bytes() == original
 
 
+def test_mcp_metadata() -> None:
+    expected = {
+        "clean_dirty_coords": ((False, True, False, True), [CoordParseResult, McpCsvCleanReport]),
+        "cass_dat_bridge": ((False, True, False, False), [McpCassBridgeReport]),
+        "fix_cn_encoding": ((False, True, False, False), [EncodingFixReport]),
+        "crs_preflight_check": ((True, False, True, False), [CrsPreflightReport]),
+    }
+
+    async def inspect() -> None:
+        async with Client(mcp_server.mcp) as client:
+            tools = await client.list_tools()
+            assert {tool.name for tool in tools} == expected.keys()
+            for tool in tools:
+                flags, models = expected[tool.name]
+                hints = tool.annotations
+                assert hints is not None
+                assert (
+                    hints.read_only_hint,
+                    hints.destructive_hint,
+                    hints.idempotent_hint,
+                    hints.open_world_hint,
+                ) == flags
+                assert tool.description
+                assert all(p.get("description") for p in tool.input_schema["properties"].values())
+                schema = tool.output_schema
+                assert schema and schema["type"] == "object"
+                for branch, model in zip(schema.get("anyOf", [schema]), models, strict=True):
+                    assert branch["properties"].keys() == model.model_fields.keys()
+                    assert branch["required"]
+                    assert not branch.get("additionalProperties")
+
+    asyncio.run(inspect())
+
+
+@pytest.mark.parametrize("sheet", ["Zone35", 1])
+def test_preflight_sheet(sheet: str | int, capsys) -> None:
+    path = str(DATA / "crs_preflight_sample.xlsx")
+    assert cli.main(["crs-check", path, "--sheet", str(sheet)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["detected_zone_numbers"] == [35]
+
+    async def inspect() -> None:
+        async with Client(mcp_server.mcp) as client:
+            result = await client.call_tool(
+                "crs_preflight_check", {"input_path": path, "sheet_name": sheet}
+            )
+            assert result.structured_content == report
+
+    asyncio.run(inspect())
+
+
 def test_mcp(tmp_path):
     async def exercise():
         async with Client(mcp_server.mcp) as client:
@@ -215,6 +273,7 @@ def test_mcp(tmp_path):
                 "crs_preflight_check",
             }
             result = await client.call_tool("clean_dirty_coords", {"raw": DMS})
+            assert result.structured_content.keys() == CoordParseResult.model_fields.keys()
             assert result.structured_content["decimal_degrees"] == 104.39588889
             result = await client.call_tool("crs_preflight_check", {"coords": [[104, 30]]})
             assert result.structured_content["sample_count"] == 1
@@ -225,6 +284,13 @@ def test_mcp(tmp_path):
                 if output:
                     args["output_path"] = str(tmp_path / output)
                 result = await client.call_tool(tool, args)
+                model = {
+                    "clean_dirty_coords": McpCsvCleanReport,
+                    "cass_dat_bridge": McpCassBridgeReport,
+                    "fix_cn_encoding": EncodingFixReport,
+                    "crs_preflight_check": CrsPreflightReport,
+                }[tool]
+                assert result.structured_content.keys() == model.model_fields.keys()
                 assert result.structured_content[key] == expected
                 if output:
                     target = tmp_path / output

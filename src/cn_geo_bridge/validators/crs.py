@@ -4,11 +4,13 @@ import csv
 import math
 import re
 from collections.abc import Sequence
+from contextlib import closing
 from functools import lru_cache
 from io import StringIO
 from pathlib import Path
 
 import geopandas as gpd
+import openpyxl
 from pyproj import CRS, Transformer
 from pyproj.exceptions import CRSError
 
@@ -231,6 +233,18 @@ def crs_preflight_check(
     return report
 
 
+def _coordinate_columns(
+    fields: Sequence[object], x_col: str, y_col: str, kind: str
+) -> tuple[str, str]:
+    """Prefer the requested pair, falling back only for default lon/lat headers."""
+    missing_defaults = (x_col, y_col) == ("lon", "lat") and not {"lon", "lat"}.issubset(fields)
+    if missing_defaults and {"E", "N"}.issubset(fields):
+        x_col, y_col = "E", "N"
+    if x_col == y_col or fields.count(x_col) != 1 or fields.count(y_col) != 1:
+        raise ValueError(f"Expected distinct, unique {kind} columns {x_col}, {y_col}")
+    return x_col, y_col
+
+
 def _csv_coords(path: Path, x_col: str, y_col: str) -> list[tuple[float, float]]:
     data = path.read_bytes()
     try:
@@ -238,12 +252,7 @@ def _csv_coords(path: Path, x_col: str, y_col: str) -> list[tuple[float, float]]
     except UnicodeDecodeError:
         text = data.decode("gb18030")
     reader = csv.DictReader(StringIO(text, newline=""), strict=True)
-    fields = reader.fieldnames or []
-    missing_defaults = (x_col, y_col) == ("lon", "lat") and not {"lon", "lat"}.issubset(fields)
-    if missing_defaults and {"E", "N"}.issubset(fields):
-        x_col, y_col = "E", "N"
-    if x_col == y_col or fields.count(x_col) != 1 or fields.count(y_col) != 1:
-        raise ValueError(f"Expected distinct, unique CSV columns {x_col}, {y_col}")
+    x_col, y_col = _coordinate_columns(reader.fieldnames or [], x_col, y_col, "CSV")
     coords = []
     for row in reader:
         if None in row or None in row.values():
@@ -255,11 +264,51 @@ def _csv_coords(path: Path, x_col: str, y_col: str) -> list[tuple[float, float]]
     return coords
 
 
+def _xlsx_coords(
+    path: Path, x_col: str, y_col: str, sheet_name: str | int
+) -> list[tuple[float, float]]:
+    """Read finite pairs from one sheet, including cached formula results only."""
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        if isinstance(sheet_name, int):
+            if isinstance(sheet_name, bool) or not 0 <= sheet_name < len(wb.worksheets):
+                raise ValueError(f"Invalid worksheet index: {sheet_name}")
+            sheet = wb.worksheets[sheet_name]
+        else:
+            if sheet_name not in [ws.title for ws in wb.worksheets]:
+                raise ValueError(f"Unknown worksheet: {sheet_name}")
+            sheet = wb[sheet_name]
+
+        coords = []
+        with closing(sheet.iter_rows(values_only=True)) as rows:
+            header = next(rows, ())
+            x_col, y_col = _coordinate_columns(header, x_col, y_col, "XLSX")
+            x_index, y_index = header.index(x_col), header.index(y_col)
+            for number, row in enumerate(rows, start=2):
+                try:
+                    x, y = row[x_index], row[y_index]
+                    if isinstance(x, bool) or isinstance(y, bool):
+                        raise ValueError
+                    pair = float(x), float(y)
+                    if not all(map(math.isfinite, pair)):
+                        raise ValueError
+                except (IndexError, TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError(
+                        f"Invalid coordinates at XLSX row {number}: "
+                        f"expected finite numbers in {x_col}, {y_col}"
+                    ) from exc
+                coords.append(pair)
+        return coords
+    finally:
+        wb.close()
+
+
 def crs_preflight_check_file(
     input_path: str | Path,
     *,
     x_col: str = "lon",
     y_col: str = "lat",
+    sheet_name: str | int = 0,
     declared_crs: str | None = None,
     target_crs: str | None = None,
     crs_justification: str | None = None,
@@ -271,6 +320,8 @@ def crs_preflight_check_file(
     suffix = path.suffix.lower()
     if suffix == ".csv":
         coords = _csv_coords(path, x_col, y_col)
+    elif suffix == ".xlsx":
+        coords = _xlsx_coords(path, x_col, y_col, sheet_name)
     elif suffix == ".dat":
         points, errors = read_cass_dat(path)
         if errors:
@@ -288,7 +339,7 @@ def crs_preflight_check_file(
             point = geometry if geometry.geom_type == "Point" else geometry.representative_point()
             coords.append((point.x, point.y))
     else:
-        raise ValueError("Expected a .csv, .dat, .gpkg or .shp file")
+        raise ValueError("Expected a .csv, .xlsx, .dat, .gpkg or .shp file")
     report = crs_preflight_check(
         coords,
         declared_crs=declared_crs,

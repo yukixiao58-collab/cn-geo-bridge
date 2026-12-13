@@ -1,6 +1,6 @@
 [project]
 name = "cn-geo-bridge"
-version = "0.2.0"
+version = "0.2.1"
 description = "Local MCP server and CLI for Chinese surveying and geological data cleaning, CASS DAT conversion, GBK/UTF-8 repair, and CGCS2000 CRS preflight checks."
 readme = "README.md"
 license = "MIT"

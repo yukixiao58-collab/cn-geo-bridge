@@ -219,3 +219,25 @@ No customer files or live models were used.
   output rows. Timing is informational, with no machine-dependent pass threshold.
   XLSX and CASS still load data in memory. The MCP limit controls record counts,
   not individual field sizes. CLI reports retain all rows by default.
+
+## 0.2.1 regression suite
+
+Run `uv run --locked pytest -W error -q`. The full suite contains 231 cases.
+
+- `sample_data/crs_preflight_sample.xlsx` has two synthetic lon/lat points
+  on Degrees and the five E/N points from `cgcs2000_zone35_sample.csv` on
+  Zone35. Tests compare CSV and XLSX reports, check source bytes and exercise
+  the default sheet, index 1 and the name Zone35 through Python, MCP and CLI.
+- Generated workbooks cover Chinese survey X=Northing and Y=Easting, swapped
+  axes, missing or repeated headers, duplicate mappings, missing sheets,
+  empty tables and invalid cells. Errors use one-based worksheet row numbers,
+  including the header. Numeric text is accepted. Blank cells, booleans,
+  DMS text, non-finite numbers and formulas without cached values fail.
+- The workbook is opened read-only with cached values. Formulas are never
+  evaluated and cached values may be stale. Preflight reads one sheet and
+  retains numeric pairs in memory. CLI digit-only sheet arguments are indices.
+  Use a string in MCP or Python to select a digit-only sheet name.
+- `fastmcp.Client(mcp).list_tools()` checks all four annotation flags, parameter
+  descriptions and typed output fields. Calls check the original top-level
+  JSON keys, including both coordinate result shapes and bounded previews.
+  Safety hints describe capabilities and do not collect consent.
