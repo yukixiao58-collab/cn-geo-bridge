@@ -1,5 +1,9 @@
 # cn-geo-bridge
 
+[![CI](https://github.com/yukixiao58-collab/cn-geo-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/yukixiao58-collab/cn-geo-bridge/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 用于中国测绘与地质数据的本地命令行工具和 MCP 服务。默认无需模型，结果以 JSON 返回。  
 Local CLI and MCP server for Chinese survey and geology data. All four tools work without a model and return JSON reports.
 
@@ -36,27 +40,27 @@ The single value yields `104.39588889`. Each coordinate table includes one inten
 在 Claude Desktop、Cursor 或 T3 Code 中选择一种 stdio 配置。替换项目绝对路径，确保客户端能找到 uv。工具调用建议使用绝对文件路径。  
 Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace the checkout path and make uv available on the client's PATH. Use absolute data paths. For clients with a server form, enter the same command and arguments.
 
-**uvx** 使用本地源码，无需发布到 PyPI。This runs directly from the checkout.
+**uvx** 直接从 GitHub 零安装运行，无需手动克隆仓库。Runs directly from GitHub with no manual clone or install:
 
 ```json
 {
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["--from", "D:\\geology MCP", "cn-geo-bridge-mcp"]
+      "args": ["--from", "git+https://github.com/yukixiao58-collab/cn-geo-bridge", "cn-geo-bridge-mcp"]
     }
   }
 }
 ```
 
-**uv run** 使用项目环境和锁文件。This uses the project environment and lockfile.
+**uv run** 使用本地克隆仓库与锁文件（请将路径替换为你的本地目录）。Uses a local checkout and lockfile:
 
 ```json
 {
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uv",
-      "args": ["--directory", "D:\\geology MCP", "run", "cn-geo-bridge", "mcp"]
+      "args": ["--directory", "/path/to/cn-geo-bridge", "run", "cn-geo-bridge", "mcp"]
     }
   }
 }

@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.xlsx binary
+*.gpkg binary
+*.shp binary
+*.dbf binary
+*.shx binary
+sample_data/gbk_survey_points.csv binary

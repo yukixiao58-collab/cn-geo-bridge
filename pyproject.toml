@@ -1,11 +1,30 @@
 [project]
 name = "cn-geo-bridge"
 version = "0.1.0"
+description = "Local MCP server and CLI for Chinese surveying and geological data cleaning, CASS DAT conversion, GBK/UTF-8 repair, and CGCS2000 CRS preflight checks."
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
+authors = [{ name = "yukixiao58-collab" }]
+keywords = ["mcp", "fastmcp", "gis", "geology", "surveying", "cgcs2000", "cass", "geopandas"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: GIS",
+]
 dependencies = [
     "pydantic>=2.0", "geopandas>=1.0", "chardet>=5.0", "openpyxl>=3.1", "pyproj>=3.6",
     "fastmcp>=2.0", "httpx>=0.27", "python-dotenv>=1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/yukixiao58-collab/cn-geo-bridge"
+Repository = "https://github.com/yukixiao58-collab/cn-geo-bridge"
+Issues = "https://github.com/yukixiao58-collab/cn-geo-bridge/issues"
 
 [project.scripts]
 cn-geo-bridge = "cn_geo_bridge.cli:main"
