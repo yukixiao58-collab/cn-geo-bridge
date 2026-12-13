@@ -8,7 +8,7 @@ uv run pytest
 ```
 
 Use `uv run pytest -v` to see individual cases. Pytest clears and reuses
-`.pytest_cache/cn-geo-bridge-tmp/` for temporary files. Keep user data outside it.
+`.pytest_tmp/` for temporary files. Keep user data outside it.
 
 ## What the tests check
 

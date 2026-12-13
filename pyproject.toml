@@ -41,4 +41,4 @@ build-backend = "hatchling.build"
 packages = ["src/cn_geo_bridge"]
 
 [tool.pytest.ini_options]
-addopts = "--basetemp=.pytest_cache/cn-geo-bridge-tmp"
+addopts = "--basetemp=.pytest_tmp"
