@@ -19,9 +19,14 @@ def test_utf8(raw: bytes) -> None:
     assert detect_chinese_encoding(codecs.BOM_UTF8 + raw) == ("utf-8-sig", 1.0)
 
 
-@pytest.mark.parametrize(("text", "encoding"), [
-    ("泥岩", "gb2312"), ("岩性镕", "gbk"), ("砂岩𠀀", "gb18030"),
-])
+@pytest.mark.parametrize(
+    ("text", "encoding"),
+    [
+        ("泥岩", "gb2312"),
+        ("岩性镕", "gbk"),
+        ("砂岩𠀀", "gb18030"),
+    ],
+)
 def test_gb_text(text: str, encoding: str) -> None:
     raw = text.encode(encoding)
     name, confidence = detect_chinese_encoding(raw)
@@ -83,7 +88,8 @@ def survey(tmp_path: Path) -> Path:
     source = tmp_path / "survey.shp"
     frame = gpd.GeoDataFrame(
         {"岩性描述": ["花岗岩", "砂岩"], "depth": [12, 31], "abcdefghij": ["甲", "乙"]},
-        geometry=[Point(104, 30), Point(105, 31)], crs=4326,
+        geometry=[Point(104, 30), Point(105, 31)],
+        crs=4326,
     )
     frame.to_file(source, engine="pyogrio", encoding="GBK", index=False)
     source.with_suffix(".cpg").unlink()
@@ -118,7 +124,9 @@ def test_shp_attributes(survey: Path) -> None:
     fix_cn_encoding(survey, target, source_encoding="gbk")
     with target.open(encoding="utf-8", newline="") as stream:
         assert list(csv.reader(stream)) == [
-            ["岩性描述", "depth", "abcdefghijk"], ["花岗岩", "12", "甲"], ["砂岩", "31", "乙"],
+            ["岩性描述", "depth", "abcdefghijk"],
+            ["花岗岩", "12", "甲"],
+            ["砂岩", "31", "乙"],
         ]
     with pytest.raises(ValueError, match="10-character"):
         fix_cn_encoding(survey, survey.with_name("copy.shp"))
@@ -172,10 +180,14 @@ def test_protection(tmp_path: Path) -> None:
     assert target.read_bytes() == SAMPLE.read_text(encoding="gbk").encode()
 
 
-def test_gpkg_reserved_columns_and_failed_staging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gpkg_reserved_columns_and_failed_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = tmp_path / "reserved.shp"
     frame = gpd.GeoDataFrame(
-        {"FID": [123], "geom": ["test"]}, geometry=[Point(1, 1)], crs=4326,
+        {"FID": [123], "geom": ["test"]},
+        geometry=[Point(1, 1)],
+        crs=4326,
     )
     frame.to_file(source, engine="pyogrio", index=False)
     target = Path(fix_cn_encoding(source).output_path)

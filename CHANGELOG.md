@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to `cn-geo-bridge` are documented in this file.  
+本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
+
+## [0.1.0] - 2026-12-13
+
+### Added / 新增
+- **Coordinate Cleaning (`clean_dirty_coords` / `clean-coords`)**:
+  - Pure deterministic regex + exact `Fraction` parsing for ASCII, full-width, Unicode prime, and Chinese (`东经/北纬/度分秒`) DD/DM/DMS coordinates.
+  - Read-only CSV (`clean_coords_csv`) and Excel `.xlsx` (`clean_coords_excel`) batch cleaning with structured Pydantic reports and atomic output staging.
+  - Optional, opt-in OpenAI-compatible LLM text transcription fallback (`--llm-fallback` / `use_llm_fallback=True`) defaulting to local Ollama (`http://localhost:11434/v1`), while keeping 100% of math and validation in deterministic Python.
+- **Southern CASS Bridge (`cass_dat_bridge` / `cass-bridge`)**:
+  - Bidirectional conversion between headerless Southern CASS `.dat` (`ID,,E,N,Z` double-comma format) and UTF-8 CSV or 3D `Point Z` GeoPackage (`.gpkg`).
+  - Strict validation rejecting missing double-commas, accidental headers, non-finite numbers, and scientific-notation coordinate output.
+- **Chinese Encoding Repair (`fix_cn_encoding` / `fix-encoding`)**:
+  - Automatic detection and repair of GB2312/GBK/GB18030 vs UTF-8 text in CSV and Shapefile `.dbf` attribute tables (including missing or conflicting `.cpg` sidecars).
+  - Defaults Shapefile exports to `.gpkg` to prevent 10-character DBF field-name truncation.
+- **CRS Preflight Validator (`crs_preflight_check` / `crs-check`)**:
+  - Detects CGCS2000 8-digit zone prefixes vs 6-digit unprefixed coordinates, flags GCJ-02/BD-09 ~100m–700m offset risks, blocks out-of-scope Beijing54/Xi'an80 7-parameter transforms, and enforces explicit CRS justification before reprojection.
+  - Caches and reuses `pyproj.Transformer` instances (`always_xy=True`).
+- **Delivery & Engineering Infrastructure**:
+  - FastMCP stdio server (`cn-geo-bridge-mcp`) and `argparse` CLI (`cn-geo-bridge`).
+  - Desensitized synthetic sample files in `sample_data/`, 191 `pytest` tests (`-W error`), `ruff` linting, GitHub Actions CI (Ubuntu & Windows, Python 3.11 & 3.12), PyPI Trusted Publishing workflow, MIT License, and bilingual Chinese + English documentation (`README.md`, `VALIDATION.md`).
+
+[0.1.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.1.0

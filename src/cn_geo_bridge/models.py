@@ -93,8 +93,11 @@ class CrsPreflightReport(BaseModel):
     x_range: tuple[float, float]
     y_range: tuple[float, float]
     coordinate_kind: Literal[
-        "geographic_degrees", "projected_8digit_zone", "projected_6digit_no_zone",
-        "projected_other", "mixed_or_unknown",
+        "geographic_degrees",
+        "projected_8digit_zone",
+        "projected_6digit_no_zone",
+        "projected_other",
+        "mixed_or_unknown",
     ]
     has_zone_prefix: bool
     detected_zone_numbers: list[int] = Field(default_factory=list)

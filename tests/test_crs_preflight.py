@@ -8,8 +8,11 @@ from pyproj import CRS
 from shapely.geometry import Point, box
 
 from cn_geo_bridge import (
-    CrsPreflightReport, crs_preflight_check, crs_preflight_check_file,
-    get_cached_transformer, reproject_coords,
+    CrsPreflightReport,
+    crs_preflight_check,
+    crs_preflight_check_file,
+    get_cached_transformer,
+    reproject_coords,
 )
 
 SAMPLES = Path(__file__).resolve().parents[1] / "sample_data"
@@ -19,9 +22,17 @@ GEO = (105, 30)
 REASON = "Survey control sheet confirms CGCS2000 and the project zone."
 
 
-@pytest.mark.parametrize("zone,epsg", [
-    (13, 4491), (18, 4496), (23, 4501), (25, 4513), (35, 4523), (45, 4533),
-])
+@pytest.mark.parametrize(
+    "zone,epsg",
+    [
+        (13, 4491),
+        (18, 4496),
+        (23, 4501),
+        (25, 4513),
+        (35, 4523),
+        (45, 4533),
+    ],
+)
 def test_zone_candidates(zone: int, epsg: int) -> None:
     report = crs_preflight_check([(zone * 1_000_000 + 500000, 3389010)])
     assert isinstance(report, CrsPreflightReport)
@@ -34,8 +45,10 @@ def test_zone_candidates(zone: int, epsg: int) -> None:
 
 def test_multiple_zones() -> None:
     report = crs_preflight_check(
-        [ZONE35, (18100000, 0), (35900000, 6500000)], declared_crs="EPSG:4523",
-        target_crs="EPSG:4490", crs_justification=REASON,
+        [ZONE35, (18100000, 0), (35900000, 6500000)],
+        declared_crs="EPSG:4523",
+        target_crs="EPSG:4490",
+        crs_justification=REASON,
     )
     assert report.detected_zone_numbers == [18, 35]
     assert report.suggested_epsg_candidates == ["EPSG:4496", "EPSG:4523"]
@@ -51,16 +64,22 @@ def test_unprefixed() -> None:
     assert "central meridian" in report.warnings[0]
 
 
-@pytest.mark.parametrize("point,source,issue", [
-    (ZONE35, "EPSG:4544", "Zone prefix mismatch"),
-    (LOCAL, "EPSG:4523", "Missing zone prefix"),
-    (ZONE35, "EPSG:4524", "Wrong zone"),
-    (ZONE35, "EPSG:4490", "Geographic"),
-    (GEO, "EPSG:4523", "Projected"),
-])
+@pytest.mark.parametrize(
+    "point,source,issue",
+    [
+        (ZONE35, "EPSG:4544", "Zone prefix mismatch"),
+        (LOCAL, "EPSG:4523", "Missing zone prefix"),
+        (ZONE35, "EPSG:4524", "Wrong zone"),
+        (ZONE35, "EPSG:4490", "Geographic"),
+        (GEO, "EPSG:4523", "Projected"),
+    ],
+)
 def test_mismatches(point: tuple[float, float], source: str, issue: str) -> None:
     report = crs_preflight_check(
-        [point], declared_crs=source, target_crs="EPSG:4490", crs_justification=REASON,
+        [point],
+        declared_crs=source,
+        target_crs="EPSG:4490",
+        crs_justification=REASON,
     )
     assert not report.ready_for_reprojection
     assert issue in report.blocking_issues[0]
@@ -85,15 +104,24 @@ def test_web_hint(hint: str) -> None:
     assert "100m" in report.warnings[0]
 
 
-@pytest.mark.parametrize("field,value", [
-    ("declared_crs", "EPSG:4214"), ("declared_crs", "Beijing 1954"),
-    ("declared_crs", "EPSG:4610"), ("declared_crs", "Xian 1980"),
-    ("target_crs", "EPSG:21418"), ("target_crs", "EPSG:2327"),
-    ("source_hint", "北京54"), ("source_hint", "西安80"),
-    ("source_hint", "BJ54"), ("source_hint", "XA80"),
-    ("source_hint", "survey EPSG:2442"), ("source_hint", "EPSG:21483"),
-    ("source_hint", "urn:ogc:def:crs:EPSG::4214"),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("declared_crs", "EPSG:4214"),
+        ("declared_crs", "Beijing 1954"),
+        ("declared_crs", "EPSG:4610"),
+        ("declared_crs", "Xian 1980"),
+        ("target_crs", "EPSG:21418"),
+        ("target_crs", "EPSG:2327"),
+        ("source_hint", "北京54"),
+        ("source_hint", "西安80"),
+        ("source_hint", "BJ54"),
+        ("source_hint", "XA80"),
+        ("source_hint", "survey EPSG:2442"),
+        ("source_hint", "EPSG:21483"),
+        ("source_hint", "urn:ogc:def:crs:EPSG::4214"),
+    ],
+)
 def test_legacy_gate(field: str, value: str) -> None:
     options = dict(declared_crs="EPSG:4490", target_crs="EPSG:4326", crs_justification=REASON)
     options[field] = value
@@ -102,9 +130,17 @@ def test_legacy_gate(field: str, value: str) -> None:
     assert any("7-parameter" in issue for issue in report.blocking_issues)
 
 
-@pytest.mark.parametrize("coords", [
-    [], [(1, float("nan"))], [(float("inf"), 1)], [(1,)], [("1", 2)], [(True, 1)],
-])
+@pytest.mark.parametrize(
+    "coords",
+    [
+        [],
+        [(1, float("nan"))],
+        [(float("inf"), 1)],
+        [(1,)],
+        [("1", 2)],
+        [(True, 1)],
+    ],
+)
 def test_bad_coords(coords: list) -> None:
     with pytest.raises(ValueError):
         crs_preflight_check(coords)
@@ -114,8 +150,9 @@ def test_unknown_patterns() -> None:
     for x in (24500000, 35099999, 35900001, 46500000):
         report = crs_preflight_check([(x, 3000000)])
         assert report.coordinate_kind == "projected_other" and report.warnings
-    mixed = crs_preflight_check([LOCAL, GEO], declared_crs="EPSG:4544",
-                                target_crs="EPSG:4490", crs_justification=REASON)
+    mixed = crs_preflight_check(
+        [LOCAL, GEO], declared_crs="EPSG:4544", target_crs="EPSG:4490", crs_justification=REASON
+    )
     assert mixed.coordinate_kind == "mixed_or_unknown" and mixed.warnings
     assert not mixed.ready_for_reprojection
 
@@ -123,7 +160,10 @@ def test_unknown_patterns() -> None:
 def test_missing_and_invalid_crs() -> None:
     for value in (None, " ", "EPSG:99999999"):
         report = crs_preflight_check(
-            [GEO], declared_crs=value, target_crs=value, crs_justification=REASON,
+            [GEO],
+            declared_crs=value,
+            target_crs=value,
+            crs_justification=REASON,
         )
         assert not report.ready_for_reprojection
         assert "declared_crs" in report.blocking_issues[0]
@@ -150,9 +190,13 @@ def test_transformer_cache() -> None:
     assert get_cached_transformer.cache_info().hits >= 1
 
 
-@pytest.mark.parametrize("filename,prefix", [
-    ("cgcs2000_zone35_sample.csv", True), ("cass_points_sample.dat", False),
-])
+@pytest.mark.parametrize(
+    "filename,prefix",
+    [
+        ("cgcs2000_zone35_sample.csv", True),
+        ("cass_points_sample.dat", False),
+    ],
+)
 def test_survey_files(filename: str, prefix: bool) -> None:
     path = SAMPLES / filename
     before = path.read_bytes()
@@ -184,10 +228,16 @@ def test_csv_columns_and_encoding(tmp_path: Path) -> None:
     assert crs_preflight_check_file(bom).x_range == (105, 105)
 
 
-@pytest.mark.parametrize("filename,data", [
-    ("bad.csv", "lon,lat\n1,nan"), ("short.csv", "lon,lat\n1"),
-    ("missing.csv", "x,y\n1,2"), ("bad.dat", "1,,1,2,3\nbad"), ("bad.txt", ""),
-])
+@pytest.mark.parametrize(
+    "filename,data",
+    [
+        ("bad.csv", "lon,lat\n1,nan"),
+        ("short.csv", "lon,lat\n1"),
+        ("missing.csv", "x,y\n1,2"),
+        ("bad.dat", "1,,1,2,3\nbad"),
+        ("bad.txt", ""),
+    ],
+)
 def test_bad_files(tmp_path: Path, filename: str, data: str) -> None:
     path = tmp_path / filename
     path.write_text(data, encoding="utf-8")

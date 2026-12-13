@@ -67,7 +67,7 @@ def _extract_dbf_text_bytes(dbf_path: Path) -> bytes:
             break
         if pos + 32 > header_len:
             raise ValueError("Incomplete DBF field descriptor")
-        desc = data[pos:pos + 32]
+        desc = data[pos : pos + 32]
         parts.append(desc[:11].split(b"\x00", 1)[0])
         end = offset + desc[16]
         if end > record_len:
@@ -79,7 +79,7 @@ def _extract_dbf_text_bytes(dbf_path: Path) -> bytes:
     for index in range(num_records):
         start = header_len + index * record_len
         if data[start] != 0x2A:
-            record = data[start:start + record_len]
+            record = data[start : start + record_len]
             parts.extend(record[field].strip() for field in fields)
     return b"\n".join(parts)
 
@@ -157,11 +157,15 @@ def fix_cn_encoding(
         count = len(frame)
 
     report = EncodingFixReport(
-        input_path=str(source), output_path=str(target),
+        input_path=str(source),
+        output_path=str(target),
         input_format="csv" if src == ".csv" else "shp",
         output_format="csv" if dst == ".csv" else "gpkg",
-        detected_encoding=encoding, confidence=confidence,
-        row_count=count, column_names=columns, warnings=notes,
+        detected_encoding=encoding,
+        confidence=confidence,
+        row_count=count,
+        column_names=columns,
+        warnings=notes,
     )
     with staged_output(target, overwrite) as staged:
         if src == ".csv":
@@ -183,7 +187,15 @@ def fix_cn_encoding(
                     options[key] = name
             with warnings.catch_warnings():
                 if frame.crs is None:
-                    warnings.filterwarnings("ignore", message="'crs' was not provided.*", category=UserWarning)
-                frame.to_file(staged, driver="GPKG", layer=layer or source.stem,
-                              index=False, engine="pyogrio", layer_options=options)
+                    warnings.filterwarnings(
+                        "ignore", message="'crs' was not provided.*", category=UserWarning
+                    )
+                frame.to_file(
+                    staged,
+                    driver="GPKG",
+                    layer=layer or source.stem,
+                    index=False,
+                    engine="pyogrio",
+                    layer_options=options,
+                )
     return report

@@ -1,0 +1,37 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  build-and-publish:
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_PYPI_PUBLISH == 'true'
+    name: Build and publish to PyPI
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Verify lockfile and tests
+        run: |
+          uv sync --locked --python 3.12
+          uv lock --check
+          uv run --python 3.12 ruff check .
+          uv run --python 3.12 pytest -W error -q
+
+      - name: Build distribution artifacts
+        run: uv build
+
+      - name: Publish via PyPI Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1

@@ -93,4 +93,4 @@ Within each source, project variables take priority over `OPENAI_BASE_URL`, `OPE
 - Python 先解析，模型只转写无法识别的文本。数值计算和校验始终由 Python 完成。Python validates and computes every coordinate. Review transcriptions against the original because a plausible but incorrect value can pass range checks.
 - 预检不重投影，也不纠偏。重投影须提供明确的坐标系依据。北京54、西安80七参数转换不在 MVP 范围内。Preflight reports risks only. Reprojection requires documented CRS justification. Beijing54/Xi'an80 seven-parameter transformations are out of scope.
 
-详见 [验证记录 / Validation](VALIDATION.md).
+详见 [验证记录 / Validation](VALIDATION.md) 与 [变更日志 / Changelog](CHANGELOG.md)。

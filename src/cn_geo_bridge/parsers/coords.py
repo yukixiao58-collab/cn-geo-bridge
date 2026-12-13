@@ -10,8 +10,8 @@ from typing import Literal
 
 import openpyxl
 
-from ._output import check_target, staged_output
 from ..models import CoordParseResult, CsvCleanReport, CsvCleanRow
+from ._output import check_target, staged_output
 
 _LABELS = {"东经": "E", "西经": "W", "北纬": "N", "南纬": "S"}
 _SYMBOLS = str.maketrans(
@@ -43,10 +43,14 @@ def clean_dirty_coords(raw: str) -> CoordParseResult:
 
 def _parse_coord(raw: str, axis: Literal["lon", "lat"] | None) -> CoordParseResult:
     """Apply optional CSV axis constraints before rounding."""
+
     def fail(message: str) -> CoordParseResult:
         return CoordParseResult(
-            raw=raw, decimal_degrees=None, format_detected="unparseable",
-            success=False, error=message,
+            raw=raw,
+            decimal_degrees=None,
+            format_detected="unparseable",
+            success=False,
+            error=message,
         )
 
     value = raw.translate(_SYMBOLS).strip().upper()
@@ -94,7 +98,11 @@ def _parse_coord(raw: str, axis: Literal["lon", "lat"] | None) -> CoordParseResu
 
 
 def _clean_row(
-    index: int, record: dict[str, str], lon_col: str, lat_col: str, id_col: str,
+    index: int,
+    record: dict[str, str],
+    lon_col: str,
+    lat_col: str,
+    id_col: str,
     normalize: Normalizer | None = None,
 ) -> CsvCleanRow:
     def parse(raw: str, axis: Literal["lon", "lat"]) -> CoordParseResult:
@@ -159,15 +167,24 @@ def clean_coords_csv(
             for index, record in enumerate(reader, start=1):
                 row = _clean_row(index, record, lon_col, lat_col, id_col, normalize)
                 rows.append(row)
-                writer.writerow({
-                    **record, "lon_dd": row.lon_dd, "lat_dd": row.lat_dd,
-                    "parse_status": row.status, "parse_error": row.error,
-                })
+                writer.writerow(
+                    {
+                        **record,
+                        "lon_dd": row.lon_dd,
+                        "lat_dd": row.lat_dd,
+                        "parse_status": row.status,
+                        "parse_error": row.error,
+                    }
+                )
 
     failed = sum(row.status == "error" for row in rows)
     return CsvCleanReport(
-        input_path=str(source), output_path=str(target), total_rows=len(rows),
-        cleaned_rows=len(rows) - failed, failed_rows=failed, rows=rows,
+        input_path=str(source),
+        output_path=str(target),
+        total_rows=len(rows),
+        cleaned_rows=len(rows) - failed,
+        failed_rows=failed,
+        rows=rows,
     )
 
 
@@ -220,16 +237,21 @@ def clean_coords_excel(
     output: list[list[object]] = [[*header, *_OUTPUT_COLUMNS]]
     for index, cells in enumerate(values, 1):
         strings = [_cell_text(cell) for cell in cells]
-        row = _clean_row(index, dict(zip(header, strings, strict=True)), lon_col, lat_col,
-                         id_col, normalize)
+        row = _clean_row(
+            index, dict(zip(header, strings, strict=True)), lon_col, lat_col, id_col, normalize
+        )
         rows.append(row)
         original = cells if dst == ".xlsx" else strings
         output.append([*original, row.lon_dd, row.lat_dd, row.status, row.error])
 
     failed = sum(row.status == "error" for row in rows)
     report = CsvCleanReport(
-        input_path=str(source), output_path=str(target), total_rows=len(rows),
-        cleaned_rows=len(rows) - failed, failed_rows=failed, rows=rows,
+        input_path=str(source),
+        output_path=str(target),
+        total_rows=len(rows),
+        cleaned_rows=len(rows) - failed,
+        failed_rows=failed,
+        rows=rows,
     )
     with staged_output(target, overwrite) as staged:
         if dst == ".csv":

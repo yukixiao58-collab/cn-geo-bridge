@@ -5,37 +5,44 @@ import openpyxl
 import pytest
 
 from cn_geo_bridge import (
-    CoordParseResult, CsvCleanReport, CsvCleanRow, clean_coords_csv, clean_coords_excel,
+    CoordParseResult,
+    CsvCleanReport,
+    CsvCleanRow,
+    clean_coords_csv,
+    clean_coords_excel,
     clean_dirty_coords,
 )
 
 SAMPLE = Path(__file__).parents[1] / "sample_data" / "dirty_coords_sample.csv"
 
 
-@pytest.mark.parametrize(("raw", "kind", "direction", "expected"), [
-    ("104°23'45.2\"", "dms", None, 104.39588889),
-    ("１０４°　２３′ ４５．２″", "dms", None, 104.39588889),
-    ("１０４º２３＇４５．２＂", "dms", None, 104.39588889),
-    ("104˚23‘45.2“", "dms", None, 104.39588889),
-    ("104°23’45.2”W", "dms", "W", -104.39588889),
-    ("东经104度23分45.2秒", "dms", "E", 104.39588889),
-    ("北纬30度40分12.6秒", "dms", "N", 30.67016667),
-    ("30°39'31.5\"N", "dms", "N", 30.65875),
-    ("104°23.7533'", "dm", None, 104.39588833),
-    ("30°42.5'S", "dm", "S", -30.70833333),
-    ("北纬30度42.5分", "dm", "N", 30.70833333),
-    ("104.395889", "dd", None, 104.395889),
-    ("-104.395889", "dd", None, -104.395889),
-    ("E104.395889", "dd", "E", 104.395889),
-    ("104.395889°E", "dd", "E", 104.395889),
-    ("东经104.395889°", "dd", "E", 104.395889),
-    ("北纬30.6586", "dd", "N", 30.6586),
-    ("西经180", "dd", "W", -180),
-    ("南纬90", "dd", "S", -90),
-    ("－０°３０′", "dm", None, -0.5),
-    (" ＋１２．５ ", "dd", None, 12.5),
-    ("0", "dd", None, 0),
-])
+@pytest.mark.parametrize(
+    ("raw", "kind", "direction", "expected"),
+    [
+        ("104°23'45.2\"", "dms", None, 104.39588889),
+        ("１０４°　２３′ ４５．２″", "dms", None, 104.39588889),
+        ("１０４º２３＇４５．２＂", "dms", None, 104.39588889),
+        ("104˚23‘45.2“", "dms", None, 104.39588889),
+        ("104°23’45.2”W", "dms", "W", -104.39588889),
+        ("东经104度23分45.2秒", "dms", "E", 104.39588889),
+        ("北纬30度40分12.6秒", "dms", "N", 30.67016667),
+        ("30°39'31.5\"N", "dms", "N", 30.65875),
+        ("104°23.7533'", "dm", None, 104.39588833),
+        ("30°42.5'S", "dm", "S", -30.70833333),
+        ("北纬30度42.5分", "dm", "N", 30.70833333),
+        ("104.395889", "dd", None, 104.395889),
+        ("-104.395889", "dd", None, -104.395889),
+        ("E104.395889", "dd", "E", 104.395889),
+        ("104.395889°E", "dd", "E", 104.395889),
+        ("东经104.395889°", "dd", "E", 104.395889),
+        ("北纬30.6586", "dd", "N", 30.6586),
+        ("西经180", "dd", "W", -180),
+        ("南纬90", "dd", "S", -90),
+        ("－０°３０′", "dm", None, -0.5),
+        (" ＋１２．５ ", "dd", None, 12.5),
+        ("0", "dd", None, 0),
+    ],
+)
 def test_valid(raw: str, kind: str, direction: str | None, expected: float) -> None:
     result = clean_dirty_coords(raw)
     assert isinstance(result, CoordParseResult)
@@ -44,11 +51,32 @@ def test_valid(raw: str, kind: str, direction: str | None, expected: float) -> N
     assert result.decimal_degrees == pytest.approx(expected, abs=1e-10)
 
 
-@pytest.mark.parametrize("raw", [
-    "-10E", "N-10", "-10W", "南纬－10", "E10W", "104°60'", "104°75'10\"",
-    "30°59'60\"", "30°0'61.1\"", "30°-1'", "91N", "90°0'0.000001\"S",
-    "181E", "180.000000001W", "-181", "", "　 ", "待补测", "10° junk", "1 04", "1e3",
-])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "-10E",
+        "N-10",
+        "-10W",
+        "南纬－10",
+        "E10W",
+        "104°60'",
+        "104°75'10\"",
+        "30°59'60\"",
+        "30°0'61.1\"",
+        "30°-1'",
+        "91N",
+        "90°0'0.000001\"S",
+        "181E",
+        "180.000000001W",
+        "-181",
+        "",
+        "　 ",
+        "待补测",
+        "10° junk",
+        "1 04",
+        "1e3",
+    ],
+)
 def test_invalid(raw: str) -> None:
     result = clean_dirty_coords(raw)
     assert not result.success and result.error
@@ -67,7 +95,14 @@ def test_sample(tmp_path: Path) -> None:
     with target.open(encoding="utf-8", newline="") as stream:
         reader = csv.DictReader(stream)
         assert reader.fieldnames == [
-            "id", "name", "lon", "lat", "lon_dd", "lat_dd", "parse_status", "parse_error",
+            "id",
+            "name",
+            "lon",
+            "lat",
+            "lon_dd",
+            "lat_dd",
+            "parse_status",
+            "parse_error",
         ]
         output = list(reader)
     with SAMPLE.open(encoding="utf-8-sig", newline="") as stream:
@@ -80,8 +115,10 @@ def test_sample(tmp_path: Path) -> None:
         assert saved["parse_status"] == row.status
         assert saved["parse_error"] == (row.error or "")
     expected = [
-        (104.39588889, 30.65875), (104.39588889, 30.65875),
-        (104.25833333, 30.67016667), (104.512345, 30.70833333),
+        (104.39588889, 30.65875),
+        (104.39588889, 30.65875),
+        (104.25833333, 30.67016667),
+        (104.512345, 30.70833333),
     ]
     for i, pair in enumerate(expected):
         row = report.rows[i]
@@ -138,11 +175,19 @@ def test_axes_and_custom_columns(tmp_path: Path) -> None:
         encoding="utf-8-sig",
     )
     report = clean_coords_csv(
-        str(source), str(tmp_path / "result.csv"), lon_col="x", lat_col="y", id_col="编号",
+        str(source),
+        str(tmp_path / "result.csv"),
+        lon_col="x",
+        lat_col="y",
+        id_col="编号",
     )
     assert report.failed_rows == 4
     assert [(r.point_id, r.lon_dd, r.lat_dd) for r in report.rows] == [
-        ("A", None, None), ("B", None, -90), ("C", 180, None), ("D", -180, 90), ("E", 1, None),
+        ("A", None, None),
+        ("B", None, -90),
+        ("C", 180, None),
+        ("D", -180, 90),
+        ("E", 1, None),
     ]
 
 
@@ -158,7 +203,10 @@ def test_excel_sample(tmp_path: Path, suffix: str, sheet: str | int) -> None:
     assert (report.total_rows, report.cleaned_rows, report.failed_rows) == (5, 4, 1)
     assert [row.point_id for row in report.rows] == [f"ZK{i:02}" for i in range(1, 6)]
     assert report.rows[3].raw_lon == "104.512345"
-    assert report.rows[-1].error == "lon: Minutes must be below 60; lat: Expected a DD, DM or DMS coordinate"
+    assert (
+        report.rows[-1].error
+        == "lon: Minutes must be below 60; lat: Expected a DD, DM or DMS coordinate"
+    )
     if suffix == ".xlsx":
         book = openpyxl.load_workbook(target, read_only=True, data_only=True)
         try:
@@ -171,13 +219,26 @@ def test_excel_sample(tmp_path: Path, suffix: str, sheet: str | int) -> None:
         with target.open(encoding="utf-8", newline="") as stream:
             output = list(csv.reader(stream))
     assert list(output[0]) == [
-        "id", "name", "lon", "lat", "lon_dd", "lat_dd", "parse_status", "parse_error",
+        "id",
+        "name",
+        "lon",
+        "lat",
+        "lon_dd",
+        "lat_dd",
+        "parse_status",
+        "parse_error",
     ]
     assert len(output) == 6
-    for saved, expected in zip(output[1:5], [
-        (104.39588889, 30.65875), (104.39588889, 30.65875),
-        (104.25833333, 30.67016667), (104.512345, 30.70833),
-    ], strict=True):
+    for saved, expected in zip(
+        output[1:5],
+        [
+            (104.39588889, 30.65875),
+            (104.39588889, 30.65875),
+            (104.25833333, 30.67016667),
+            (104.512345, 30.70833),
+        ],
+        strict=True,
+    ):
         assert (float(saved[4]), float(saved[5])) == pytest.approx(expected, abs=1e-10)
         assert saved[6] == "ok" and not saved[7]
     assert not output[-1][4] and not output[-1][5]
@@ -197,12 +258,22 @@ def test_excel_selection_and_types(tmp_path: Path) -> None:
     target = tmp_path / "out.csv"
     for sheet_name in [1, "second"]:
         report = clean_coords_excel(
-            source, target, sheet_name=sheet_name, lon_col="x", lat_col="y",
-            id_col="编号", overwrite=True,
+            source,
+            target,
+            sheet_name=sheet_name,
+            lon_col="x",
+            lat_col="y",
+            id_col="编号",
+            overwrite=True,
         )
         assert report.failed_rows == 2
         first, second, third = report.rows
-        assert (first.point_id, first.raw_lon, first.lon_dd, first.lat_dd) == ("1", "0.0000001", 1e-7, -90)
+        assert (first.point_id, first.raw_lon, first.lon_dd, first.lat_dd) == (
+            "1",
+            "0.0000001",
+            1e-7,
+            -90,
+        )
         assert (second.raw_lon, second.raw_lat) == ("True", "")
         assert third.lon_dd == 45 and third.lat_dd is None
     for invalid in [-1, 2, "absent"]:
@@ -210,7 +281,9 @@ def test_excel_selection_and_types(tmp_path: Path) -> None:
             clean_coords_excel(source, target, sheet_name=invalid, overwrite=True)
 
 
-@pytest.mark.parametrize("header", [[], ["lon"], ["lat"], ["lon", "lat", "lon"], ["lat", "lon", "parse_error"]])
+@pytest.mark.parametrize(
+    "header", [[], ["lon"], ["lat"], ["lon", "lat", "lon"], ["lat", "lon", "parse_error"]]
+)
 def test_excel_bad_headers(tmp_path: Path, header: list[str]) -> None:
     source = tmp_path / "input.xlsx"
     book = openpyxl.Workbook()

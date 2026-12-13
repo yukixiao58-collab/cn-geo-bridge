@@ -8,8 +8,13 @@ from shapely.geometry import Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from cn_geo_bridge import (
-    CassBridgeReport, CassPoint, CassRowError, cass_dat_bridge,
-    format_cass_dat_line, parse_cass_dat_line, read_cass_dat,
+    CassBridgeReport,
+    CassPoint,
+    CassRowError,
+    cass_dat_bridge,
+    format_cass_dat_line,
+    parse_cass_dat_line,
+    read_cass_dat,
 )
 
 SAMPLE = Path(__file__).resolve().parents[1] / "sample_data" / "cass_points_sample.dat"
@@ -17,26 +22,47 @@ SAMPLE = Path(__file__).resolve().parents[1] / "sample_data" / "cass_points_samp
 
 def test_parse_and_format() -> None:
     point = parse_cass_dat_line(" P01 , , 500120.000 , 3389012.789 , -12.45 \r\n")
-    assert point == CassPoint(point_id="P01", easting=500120, northing=3389012.789, elevation=-12.45)
+    assert point == CassPoint(
+        point_id="P01", easting=500120, northing=3389012.789, elevation=-12.45
+    )
     assert format_cass_dat_line(point) == "P01,,500120,3389012.789,-12.45"
     coded = parse_cass_dat_line(" A , 001 ,1e20,1e-8,0")
     assert format_cass_dat_line(coded) == "A,001,100000000000000000000,0.00000001,0"
 
 
-@pytest.mark.parametrize("line", [
-    "P01,500000,3380000,500", "P,,1,2,3,4", "ID,,E,N,Z", " ,,1,2,3",
-    "P,,1,,3", "P,,oops,2,3", "P,,NaN,2,3", "P,,1,inf,3", "P,,1,2,-inf",
-])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "P01,500000,3380000,500",
+        "P,,1,2,3,4",
+        "ID,,E,N,Z",
+        " ,,1,2,3",
+        "P,,1,,3",
+        "P,,oops,2,3",
+        "P,,NaN,2,3",
+        "P,,1,inf,3",
+        "P,,1,2,-inf",
+    ],
+)
 def test_bad_line(line: str) -> None:
     with pytest.raises(ValueError, match="Line 8"):
         parse_cass_dat_line(line, 8)
 
 
-@pytest.mark.parametrize(("field", "value"), [
-    ("point_id", " "), ("point_id", "a,b"), ("point_id", "A\n"), ("code", "a,b"),
-    ("code", "\r"), ("code", "a\nb"), ("easting", float("nan")),
-    ("northing", float("inf")), ("elevation", float("-inf")),
-])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("point_id", " "),
+        ("point_id", "a,b"),
+        ("point_id", "A\n"),
+        ("code", "a,b"),
+        ("code", "\r"),
+        ("code", "a\nb"),
+        ("easting", float("nan")),
+        ("northing", float("inf")),
+        ("elevation", float("-inf")),
+    ],
+)
 def test_bad_output_field(field: str, value: str | float) -> None:
     point = parse_cass_dat_line("P,,1,2,3").model_copy(update={field: value})
     with pytest.raises(ValueError):
@@ -55,7 +81,9 @@ def test_round_trip(tmp_path: Path, suffix: str, crs: str | None) -> None:
     assert report.failed_records == 0 and report.errors == []
     assert report.crs == crs
     if suffix == ".csv":
-        assert intermediate.read_bytes().startswith(b"id,code,E,N,Z\nZK01,,500120.123,3389010.456,501.23\n")
+        assert intermediate.read_bytes().startswith(
+            b"id,code,E,N,Z\nZK01,,500120.123,3389010.456,501.23\n"
+        )
     else:
         frame = gpd.read_file(intermediate)
         assert list(frame.columns) == ["id", "code", "E", "N", "Z", "geometry"]
@@ -102,7 +130,8 @@ def test_gpkg_height_and_null_code(tmp_path: Path) -> None:
     source, out = tmp_path / "in.gpkg", tmp_path / "out.dat"
     frame = gpd.GeoDataFrame(
         {"name": ["A", "B", "C"], "code": [None, " 01 ", "x"], "height": [-1, 0, None]},
-        geometry=[Point(1, 2), Point(3, 4), Point(5, 6)], crs="EPSG:4544",
+        geometry=[Point(1, 2), Point(3, 4), Point(5, 6)],
+        crs="EPSG:4544",
     )
     frame.to_file(source, layer="other")
     with pytest.raises(ValueError, match="ID column"):
@@ -125,7 +154,8 @@ def test_geometry_precedes_attributes(tmp_path: Path) -> None:
     source, out = tmp_path / "in.gpkg", tmp_path / "out.dat"
     gpd.GeoDataFrame(
         {"id": ["A"], "E": [7], "N": [8], "Z": [9]},
-        geometry=[Point(1, 2, -3)], crs="EPSG:4544",
+        geometry=[Point(1, 2, -3)],
+        crs="EPSG:4544",
     ).to_file(source)
     cass_dat_bridge(source, out)
     assert out.read_bytes() == b"A,,1,2,-3\n"
@@ -149,7 +179,10 @@ def test_mixed_dat(tmp_path: Path) -> None:
     report = cass_dat_bridge(source, out, strict=False)
     assert (report.total_records, report.converted_records, report.failed_records) == (3, 1, 2)
     assert all(isinstance(error, CassRowError) for error in report.errors)
-    assert [(e.line_number, e.raw_line) for e in report.errors] == [(4, "invalid"), (5, "B,,1,2,nan")]
+    assert [(e.line_number, e.raw_line) for e in report.errors] == [
+        (4, "invalid"),
+        (5, "B,,1,2,nan"),
+    ]
     assert out.read_bytes() == b"id,code,E,N,Z\nA,,1,2,3\n"
 
 

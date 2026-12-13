@@ -14,11 +14,39 @@ DATA = Path(__file__).resolve().parents[1] / "sample_data"
 RAW = "东经一百零四度二十三分四十五点二秒"
 DMS = """104°23'45.2"E"""
 CASES = [
-    ("clean-coords", "clean_dirty_coords", "dirty_coords_sample.csv", "clean.csv", "cleaned_rows", 4),
-    ("clean-coords", "clean_dirty_coords", "messy_coords_sample.xlsx", "clean.xlsx", "failed_rows", 1),
-    ("cass-bridge", "cass_dat_bridge", "cass_points_sample.dat", "points.csv", "converted_records", 5),
+    (
+        "clean-coords",
+        "clean_dirty_coords",
+        "dirty_coords_sample.csv",
+        "clean.csv",
+        "cleaned_rows",
+        4,
+    ),
+    (
+        "clean-coords",
+        "clean_dirty_coords",
+        "messy_coords_sample.xlsx",
+        "clean.xlsx",
+        "failed_rows",
+        1,
+    ),
+    (
+        "cass-bridge",
+        "cass_dat_bridge",
+        "cass_points_sample.dat",
+        "points.csv",
+        "converted_records",
+        5,
+    ),
     ("fix-encoding", "fix_cn_encoding", "gbk_survey_points.csv", "utf8.csv", "row_count", 5),
-    ("crs-check", "crs_preflight_check", "cgcs2000_zone35_sample.csv", None, "detected_zone_numbers", [35]),
+    (
+        "crs-check",
+        "crs_preflight_check",
+        "cgcs2000_zone35_sample.csv",
+        None,
+        "detected_zone_numbers",
+        [35],
+    ),
 ]
 
 
@@ -29,13 +57,19 @@ def test_config(tmp_path, monkeypatch):
             monkeypatch.delenv(prefix + key, raising=False)
     config = LLMConfig.from_env()
     assert (config.base_url, config.api_key, config.model, config.timeout_seconds) == (
-        "http://localhost:11434/v1", "ollama", "qwen2.5:7b", 15.0,
+        "http://localhost:11434/v1",
+        "ollama",
+        "qwen2.5:7b",
+        15.0,
     )
     path = tmp_path / ".env"
-    path.write_text("CN_GEO_LLM_MODEL=file\nOPENAI_API_KEY=test\nOPENAI_BASE_URL=http://file",
-                    encoding="utf-8")
+    path.write_text(
+        "CN_GEO_LLM_MODEL=file\nOPENAI_API_KEY=test\nOPENAI_BASE_URL=http://file", encoding="utf-8"
+    )
     assert LLMConfig.from_env(env_file=path) == LLMConfig(
-        model="file", api_key="test", base_url="http://file",
+        model="file",
+        api_key="test",
+        base_url="http://file",
     )
     monkeypatch.setenv("OPENAI_MODEL", "process")
     assert LLMConfig.from_env().model == "process"
@@ -64,7 +98,7 @@ def test_transcription_opt_in_and_deterministic_first():
         assert not client.is_closed
     assert result.success and result.raw == RAW and result.decimal_degrees == 104.39588889
     assert result.format_detected == "dms"
-    request, = calls
+    (request,) = calls
     assert str(request.url) == "http://local/v1/chat/completions"
     assert request.headers["Authorization"] == "Bearer test"
     body = json.loads(request.content)
@@ -86,7 +120,10 @@ def test_transcription_failure(reply):
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         result = clean_dirty_coords_with_fallback(
-            RAW, use_llm_fallback=True, llm_config=LLMConfig(), client=client,
+            RAW,
+            use_llm_fallback=True,
+            llm_config=LLMConfig(),
+            client=client,
         )
     assert not result.success and result.error and result.raw == RAW
     assert result.decimal_degrees is None and result.format_detected == "unparseable"
@@ -103,8 +140,23 @@ def test_batch_transcription(tmp_path, monkeypatch, capsys):
         return DMS if raw == RAW else "90.000000001"
 
     monkeypatch.setattr(llm, "normalize_coord_with_llm", transcribe)
-    assert cli.main(["clean-coords", str(source), str(tmp_path / "output.csv"), "--llm-fallback",
-                     "--llm-base-url", "http://local", "--llm-model", "mock", "--llm-api-key", "test"]) == 0
+    assert (
+        cli.main(
+            [
+                "clean-coords",
+                str(source),
+                str(tmp_path / "output.csv"),
+                "--llm-fallback",
+                "--llm-base-url",
+                "http://local",
+                "--llm-model",
+                "mock",
+                "--llm-api-key",
+                "test",
+            ]
+        )
+        == 0
+    )
     first, second = json.loads(capsys.readouterr().out)["rows"]
     assert first["raw_lon"] == RAW and first["lon_dd"] == 104.39588889
     assert second["lat_dd"] is None and "90" in second["error"]
@@ -135,8 +187,19 @@ def test_excel_fallback_and_same_file_guard(tmp_path, monkeypatch, capsys):
         return "UNPARSEABLE"
 
     monkeypatch.setattr(llm, "normalize_coord_with_llm", refuse)
-    assert cli.main(["clean-coords", str(source), str(tmp_path / "new.csv"),
-                     "--sheet", "0", "--llm-fallback"]) == 0
+    assert (
+        cli.main(
+            [
+                "clean-coords",
+                str(source),
+                str(tmp_path / "new.csv"),
+                "--sheet",
+                "0",
+                "--llm-fallback",
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out)["failed_rows"] == 1
     assert calls == ["待补测"]
     assert source.read_bytes() == original
@@ -146,7 +209,10 @@ def test_mcp(tmp_path):
     async def exercise():
         async with Client(mcp_server.mcp) as client:
             assert {tool.name for tool in await client.list_tools()} == {
-                "clean_dirty_coords", "cass_dat_bridge", "fix_cn_encoding", "crs_preflight_check",
+                "clean_dirty_coords",
+                "cass_dat_bridge",
+                "fix_cn_encoding",
+                "crs_preflight_check",
             }
             result = await client.call_tool("clean_dirty_coords", {"raw": DMS})
             assert result.structured_content["decimal_degrees"] == 104.39588889
@@ -168,7 +234,8 @@ def test_mcp(tmp_path):
                     assert retry.is_error and target.read_bytes() == written
                 assert before == source.read_bytes()
             for tool, args in [
-                ("clean_dirty_coords", {}), ("clean_dirty_coords", {"raw": DMS, "input_path": "a"}),
+                ("clean_dirty_coords", {}),
+                ("clean_dirty_coords", {"raw": DMS, "input_path": "a"}),
                 ("crs_preflight_check", {"coords": [[1, 2]], "input_path": "a"}),
                 ("crs_preflight_check", {}),
             ]:

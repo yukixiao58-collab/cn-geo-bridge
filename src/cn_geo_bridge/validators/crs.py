@@ -15,7 +15,19 @@ from pyproj.exceptions import CRSError
 from ..models import CrsPreflightReport
 from ..parsers.cass import read_cass_dat
 
-_WEB_MAPS = ("gcj", "bd09", "bd-09", "gaode", "amap", "baidu", "tencent", "高德", "百度", "腾讯", "火星")
+_WEB_MAPS = (
+    "gcj",
+    "bd09",
+    "bd-09",
+    "gaode",
+    "amap",
+    "baidu",
+    "tencent",
+    "高德",
+    "百度",
+    "腾讯",
+    "火星",
+)
 _LEGACY = re.compile(r"(?:beijing|北京|bj)(?:19)?54|(?:xian|西安|xa)(?:19)?80")
 
 
@@ -27,7 +39,9 @@ def get_cached_transformer(source_crs: str, target_crs: str) -> Transformer:
 
 def _legacy_code(code: int | None) -> bool:
     return code is not None and (
-        code in (4214, 4610) or 2401 <= code <= 2442 or 21413 <= code <= 21483
+        code in (4214, 4610)
+        or 2401 <= code <= 2442
+        or 21413 <= code <= 21483
         or 2327 <= code <= 2390
     )
 
@@ -36,9 +50,10 @@ def _legacy_text(text: str) -> bool:
     compact = re.sub(r"[\s'’_-]", "", text.casefold())
     if _LEGACY.search(compact):
         return True
-    return any(_legacy_code(int(code)) for code in re.findall(
-        r"(?i)(?:epsg\s*[:=]?\s*|^\s*)(\d{4,5})\b", text
-    ))
+    return any(
+        _legacy_code(int(code))
+        for code in re.findall(r"(?i)(?:epsg\s*[:=]?\s*|^\s*)(\d{4,5})\b", text)
+    )
 
 
 def _inspect_crs(value: str | None, field: str, report: CrsPreflightReport) -> CRS | None:
@@ -97,14 +112,19 @@ def _check_declared(crs: CRS, report: CrsPreflightReport) -> None:
         if easting < 1_000_000:
             issues.append("Zone prefix mismatch: declared_crs expects unprefixed Eastings")
         elif report.detected_zone_numbers != [zone]:
-            issues.append(f"Wrong zone: declared_crs zone {zone}, detected {report.detected_zone_numbers}")
+            issues.append(
+                f"Wrong zone: declared_crs zone {zone}, detected {report.detected_zone_numbers}"
+            )
     elif kind == "projected_6digit_no_zone" and easting >= 1_000_000:
         issues.append("Missing zone prefix: declared_crs expects prefixed Eastings")
 
 
 def crs_preflight_check(
-    coords: Sequence[tuple[float, float]], *, declared_crs: str | None = None,
-    target_crs: str | None = None, crs_justification: str | None = None,
+    coords: Sequence[tuple[float, float]],
+    *,
+    declared_crs: str | None = None,
+    target_crs: str | None = None,
+    crs_justification: str | None = None,
     source_hint: str | None = None,
 ) -> CrsPreflightReport:
     """Classify input patterns and report every missing or conflicting prerequisite."""
@@ -112,12 +132,16 @@ def crs_preflight_check(
         raise ValueError("At least one coordinate pair is required")
     try:
         for x, y in coords:
-            if isinstance(x, bool) or isinstance(y, bool) or not (math.isfinite(x) and math.isfinite(y)):
+            if (
+                isinstance(x, bool)
+                or isinstance(y, bool)
+                or not (math.isfinite(x) and math.isfinite(y))
+            ):
                 raise ValueError
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Expected finite numeric (x, y) pairs") from exc
 
-    xs, ys = zip(*coords)
+    xs, ys = zip(*coords, strict=True)
     kinds = {_kind(x, y) for x, y in coords}
     kind = kinds.pop() if len(kinds) == 1 else "mixed_or_unknown"
     prefixed = kind == "projected_8digit_zone"
@@ -125,10 +149,14 @@ def crs_preflight_check(
     china = geographic and any(73 <= x <= 136 and 3 <= y <= 54 for x, y in coords)
     web_map = any(token in (source_hint or "").casefold() for token in _WEB_MAPS)
     report = CrsPreflightReport(
-        sample_count=len(coords), x_range=(min(xs), max(xs)), y_range=(min(ys), max(ys)),
-        coordinate_kind=kind, has_zone_prefix=prefixed,
+        sample_count=len(coords),
+        x_range=(min(xs), max(xs)),
+        y_range=(min(ys), max(ys)),
+        coordinate_kind=kind,
+        has_zone_prefix=prefixed,
         in_china_bounds=china or prefixed or kind == "projected_6digit_no_zone",
-        gcj02_bd09_risk=china or web_map, legacy_datum_out_of_scope=False,
+        gcj02_bd09_risk=china or web_map,
+        legacy_datum_out_of_scope=False,
         requires_explicit_justification=not bool(crs_justification and crs_justification.strip()),
         ready_for_reprojection=False,
     )
@@ -161,7 +189,9 @@ def crs_preflight_check(
     _inspect_crs(target_crs, "target_crs", report)
     _inspect_crs(source_hint, "source_hint", report)
     if report.legacy_datum_out_of_scope:
-        report.blocking_issues.append("Beijing54/Xi'an80 7-parameter transforms are out of scope in MVP")
+        report.blocking_issues.append(
+            "Beijing54/Xi'an80 7-parameter transforms are out of scope in MVP"
+        )
     if declared is not None:
         _check_declared(declared, report)
     if report.requires_explicit_justification:
@@ -193,9 +223,14 @@ def _csv_coords(path: Path, x_col: str, y_col: str) -> list[tuple[float, float]]
 
 
 def crs_preflight_check_file(
-    input_path: str | Path, *, x_col: str = "lon", y_col: str = "lat",
-    declared_crs: str | None = None, target_crs: str | None = None,
-    crs_justification: str | None = None, source_hint: str | None = None,
+    input_path: str | Path,
+    *,
+    x_col: str = "lon",
+    y_col: str = "lat",
+    declared_crs: str | None = None,
+    target_crs: str | None = None,
+    crs_justification: str | None = None,
+    source_hint: str | None = None,
 ) -> CrsPreflightReport:
     """Inspect a survey table or one representative point per nonempty geometry."""
     path = Path(input_path)
@@ -220,19 +255,29 @@ def crs_preflight_check_file(
     else:
         raise ValueError("Expected a .csv, .dat, .gpkg or .shp file")
     return crs_preflight_check(
-        coords, declared_crs=declared_crs, target_crs=target_crs,
-        crs_justification=crs_justification, source_hint=source_hint,
+        coords,
+        declared_crs=declared_crs,
+        target_crs=target_crs,
+        crs_justification=crs_justification,
+        source_hint=source_hint,
     )
 
 
 def reproject_coords(
-    coords: Sequence[tuple[float, float]], *, source_crs: str, target_crs: str,
-    crs_justification: str | None = None, source_hint: str | None = None,
+    coords: Sequence[tuple[float, float]],
+    *,
+    source_crs: str,
+    target_crs: str,
+    crs_justification: str | None = None,
+    source_hint: str | None = None,
 ) -> tuple[list[tuple[float, float]], CrsPreflightReport]:
     """Transform a validated batch without changing the original coordinates."""
     report = crs_preflight_check(
-        coords, declared_crs=source_crs, target_crs=target_crs,
-        crs_justification=crs_justification, source_hint=source_hint,
+        coords,
+        declared_crs=source_crs,
+        target_crs=target_crs,
+        crs_justification=crs_justification,
+        source_hint=source_hint,
     )
     if not report.ready_for_reprojection:
         raise ValueError("; ".join(report.blocking_issues))

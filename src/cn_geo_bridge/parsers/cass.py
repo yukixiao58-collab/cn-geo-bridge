@@ -34,10 +34,15 @@ def format_cass_dat_line(point: CassPoint) -> str:
     for field in (point.point_id, point.code):
         if any(char in field for char in ",\r\n"):
             raise ValueError("ID and code cannot contain commas or line breaks")
-    return ",".join([
-        point.point_id.strip(), point.code.strip(), _number(point.easting),
-        _number(point.northing), _number(point.elevation),
-    ])
+    return ",".join(
+        [
+            point.point_id.strip(),
+            point.code.strip(),
+            _number(point.easting),
+            _number(point.northing),
+            _number(point.elevation),
+        ]
+    )
 
 
 def _point(identifier: str, code: str, e: str, n: str, z: str) -> CassPoint:
@@ -104,7 +109,7 @@ def _read_csv(source: Path, identifier: str, code: str, e: str, n: str, z: str) 
             row = dict(zip(header, fields, strict=True))
             points.append(_point(row[identifier], row.get(code, ""), row[e], row[n], row[z]))
         except ValueError as exc:
-            raw = "".join(lines[number - 1:start]).rstrip("\r\n")
+            raw = "".join(lines[number - 1 : start]).rstrip("\r\n")
             errors.append(CassRowError(line_number=number, raw_line=raw, error=str(exc)))
     return points, errors
 
@@ -129,10 +134,15 @@ def _read_gpkg(
             height = str(geom.z) if geom.has_z else _attribute(row.get(z))
             if not height.strip():
                 raise ValueError(f"2D Point requires a finite {z} value")
-            points.append(_point(
-                _attribute(row[identifier]), _attribute(row.get(code)),
-                str(geom.x), str(geom.y), height,
-            ))
+            points.append(
+                _point(
+                    _attribute(row[identifier]),
+                    _attribute(row.get(code)),
+                    str(geom.x),
+                    str(geom.y),
+                    height,
+                )
+            )
         except ValueError as exc:
             errors.append(CassRowError(line_number=number, raw_line=str(row), error=str(exc)))
     return points, errors, frame.crs.to_string() if frame.crs is not None else None
@@ -148,9 +158,12 @@ def _write_gpkg(path: Path, points: list[CassPoint], crs: str | None, layer: str
     with warnings.catch_warnings():
         if crs is None:
             # Unknown CRS is intentional. Do not assign a default projection.
-            warnings.filterwarnings("ignore", message="'crs' was not provided.*", category=UserWarning)
-        frame.to_file(path, driver="GPKG", layer=layer, index=False, engine="pyogrio",
-                      geometry_type="Point Z")
+            warnings.filterwarnings(
+                "ignore", message="'crs' was not provided.*", category=UserWarning
+            )
+        frame.to_file(
+            path, driver="GPKG", layer=layer, index=False, engine="pyogrio", geometry_type="Point Z"
+        )
 
 
 def cass_dat_bridge(
@@ -186,12 +199,19 @@ def cass_dat_bridge(
         points, errors, reported_crs = _read_gpkg(source, id_col, code_col, z_col)
     if errors and strict:
         first = errors[0]
-        raise ValueError(f"{len(errors)} invalid record(s), first at {first.line_number}: {first.error}")
+        raise ValueError(
+            f"{len(errors)} invalid record(s), first at {first.line_number}: {first.error}"
+        )
 
     report = CassBridgeReport(
-        input_path=str(source), output_path=str(target), direction=f"{src[1:]}_to_{dst[1:]}",
-        total_records=len(points) + len(errors), converted_records=len(points),
-        failed_records=len(errors), crs=reported_crs, errors=errors,
+        input_path=str(source),
+        output_path=str(target),
+        direction=f"{src[1:]}_to_{dst[1:]}",
+        total_records=len(points) + len(errors),
+        converted_records=len(points),
+        failed_records=len(errors),
+        crs=reported_crs,
+        errors=errors,
     )
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as folder:

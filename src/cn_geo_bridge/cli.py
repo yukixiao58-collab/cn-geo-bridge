@@ -21,11 +21,19 @@ def _parser() -> argparse.ArgumentParser:
     clean.add_argument("--lon-col", default="lon")
     clean.add_argument("--lat-col", default="lat")
     clean.add_argument("--id-col", default="id")
-    clean.add_argument("--sheet", dest="sheet_name", default=0,
-                       type=lambda s: int(s) if s.isdecimal() else s,
-                       help="Worksheet name or zero-based index")
-    clean.add_argument("--llm-fallback", dest="use_llm_fallback", action="store_true",
-                       help="Send unrecognized text to the configured endpoint")
+    clean.add_argument(
+        "--sheet",
+        dest="sheet_name",
+        default=0,
+        type=lambda s: int(s) if s.isdecimal() else s,
+        help="Worksheet name or zero-based index",
+    )
+    clean.add_argument(
+        "--llm-fallback",
+        dest="use_llm_fallback",
+        action="store_true",
+        help="Send unrecognized text to the configured endpoint",
+    )
     clean.add_argument("--llm-base-url")
     clean.add_argument("--llm-api-key")
     clean.add_argument("--llm-model")
@@ -34,8 +42,12 @@ def _parser() -> argparse.ArgumentParser:
     cass.add_argument("input_path")
     cass.add_argument("output_path")
     cass.add_argument("--crs")
-    cass.add_argument("--no-strict", dest="strict", action="store_false",
-                      help="Skip rejected records and list them in the report")
+    cass.add_argument(
+        "--no-strict",
+        dest="strict",
+        action="store_false",
+        help="Skip rejected records and list them in the report",
+    )
     cass.add_argument("--layer", default="cass_points")
     for column in ("id", "code", "E", "N", "Z"):
         cass.add_argument(f"--{column.lower()}-col", default=column)
@@ -46,8 +58,9 @@ def _parser() -> argparse.ArgumentParser:
     fix.add_argument("--source-encoding")
     fix.add_argument("--layer")
     for command in (clean, cass, fix):
-        command.add_argument("--overwrite", action="store_true",
-                             help="Confirm replacement of a separate output")
+        command.add_argument(
+            "--overwrite", action="store_true", help="Confirm replacement of a separate output"
+        )
 
     check = commands.add_parser("crs-check", help="Inspect CRS risks without reprojection")
     check.add_argument("input_path")
@@ -77,7 +90,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             model = options.pop("llm_model")
             if options["use_llm_fallback"]:
                 options["llm_config"] = LLMConfig.from_env(
-                    base_url=base_url, api_key=api_key, model=model,
+                    base_url=base_url,
+                    api_key=api_key,
+                    model=model,
                 )
             report = clean_coordinates(**options)
         elif command == "cass-bridge":
