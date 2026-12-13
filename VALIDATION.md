@@ -198,3 +198,24 @@ The CLI returns 1 for an invalid single coordinate or a processing error.
 A completed batch or preflight report can contain errors or blockers even
 when the command returns 0. MCP exposes no reprojection or general GIS tool.
 The earlier format, CRS and separate-output restrictions still apply.
+
+## 0.2.0 regression suite
+
+Run `uv run pytest -W error -q -s tests/test_release_safety.py`. All fixtures are synthetic.
+No customer files or live models were used.
+
+- `irregular_survey.csv` tests failure after a valid row, with and without an existing
+  destination. Short records, bad quotes and duplicate column mappings are rejected.
+- `swapped_zone35.csv` exercises reversed projected axes. Tests also check Shanghai
+  Web Mercator coordinates, bounds, mixed inputs, unsupported 3D systems, and
+  conflicting or equivalent CRS metadata on generated SHP and GeoPackage files.
+  Unrecognized projections are conservatively blocked. Digit patterns alone
+  cannot distinguish all swaps, especially where both axes have similar magnitudes.
+- `ambiguous_gbk.csv` contains 山、水、石、砂. For non-ASCII bytes without a BOM that
+  decode differently as UTF-8 and GB18030, automatic repair keeps UTF-8 with a
+  warning and heuristic confidence 0.5. Specifying GBK recovers the intended text.
+- MCP tests check bounded CSV/XLSX details and CASS error previews. The generated
+  100,000-row CSV test keeps 50 details, checks the last-row error and counts all
+  output rows. Timing is informational, with no machine-dependent pass threshold.
+  XLSX and CASS still load data in memory. The MCP limit controls record counts,
+  not individual field sizes. CLI reports retain all rows by default.

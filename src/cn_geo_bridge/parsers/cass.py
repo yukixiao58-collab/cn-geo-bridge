@@ -93,6 +93,8 @@ def read_cass_dat(
 
 def _read_csv(source: Path, identifier: str, code: str, e: str, n: str, z: str) -> _Records:
     """Keep quoted fields intact until they pass CASS validation."""
+    if len({identifier, code, e, n, z}) != 5:
+        raise ValueError("CASS ID, code, E, N and Z require distinct columns")
     lines = StringIO(_decode(source), newline="").readlines()
     reader = csv.reader(lines)
     header = next(reader, [])
@@ -122,6 +124,8 @@ def _read_gpkg(
     source: Path, identifier: str, code: str, z: str
 ) -> tuple[list[CassPoint], list[CassRowError], str | None]:
     """Read the first layer, preferring geometry Z over an attribute."""
+    if len({identifier, code, z}) != 3:
+        raise ValueError("CASS ID, code and Z require distinct columns")
     frame = gpd.read_file(source)
     if identifier not in frame.columns:
         raise ValueError(f"Missing GeoPackage ID column: {identifier}")

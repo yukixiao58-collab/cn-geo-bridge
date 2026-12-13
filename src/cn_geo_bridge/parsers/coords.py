@@ -131,6 +131,8 @@ def _clean_row(
 
 
 def _check_header(header: list[str], lon_col: str, lat_col: str) -> None:
+    if lon_col == lat_col:
+        raise ValueError("Longitude and latitude require distinct columns")
     if lon_col not in header or lat_col not in header:
         raise ValueError(f"Required coordinate columns: {lon_col}, {lat_col}")
     if len(set(header)) != len(header) or set(header).intersection(_OUTPUT_COLUMNS):
@@ -146,27 +148,33 @@ def clean_coords_csv(
     id_col: str = "id",
     overwrite: bool = False,
     normalize: Normalizer | None = None,
+    row_limit: int | None = None,
 ) -> CsvCleanReport:
     """Append converted coordinates and diagnostics to a separate UTF-8 CSV."""
     source, target = Path(input_path), Path(output_path)
-    if source.resolve() == target.resolve() or (target.exists() and target.samefile(source)):
-        raise ValueError("Input and output must be different files")
-    if target.exists() and not overwrite:
-        raise FileExistsError(target)
+    check_target(target, overwrite, source)
 
     rows: list[CsvCleanRow] = []
+    total = failed = 0
     with source.open("r", encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream, restval="")
+        reader = csv.DictReader(stream, strict=True)
         header = reader.fieldnames or []
         _check_header(header, lon_col, lat_col)
 
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("w" if overwrite else "x", encoding="utf-8", newline="") as out:
+        with (
+            staged_output(target, overwrite) as staged,
+            staged.open("w", encoding="utf-8", newline="") as out,
+        ):
             writer = csv.DictWriter(out, fieldnames=[*header, *_OUTPUT_COLUMNS])
             writer.writeheader()
             for index, record in enumerate(reader, start=1):
+                if None in record or None in record.values():
+                    raise ValueError(f"Wrong field count at CSV line {reader.line_num}")
                 row = _clean_row(index, record, lon_col, lat_col, id_col, normalize)
-                rows.append(row)
+                total += 1
+                failed += row.status == "error"
+                if row_limit is None or index <= row_limit:
+                    rows.append(row)
                 writer.writerow(
                     {
                         **record,
@@ -177,12 +185,11 @@ def clean_coords_csv(
                     }
                 )
 
-    failed = sum(row.status == "error" for row in rows)
     return CsvCleanReport(
         input_path=str(source),
         output_path=str(target),
-        total_rows=len(rows),
-        cleaned_rows=len(rows) - failed,
+        total_rows=total,
+        cleaned_rows=total - failed,
         failed_rows=failed,
         rows=rows,
     )
@@ -209,6 +216,7 @@ def clean_coords_excel(
     id_col: str = "id",
     overwrite: bool = False,
     normalize: Normalizer | None = None,
+    row_limit: int | None = None,
 ) -> CsvCleanReport:
     """Clean one worksheet selected by name or zero-based index."""
     source, target = Path(input_path), Path(output_path)
@@ -235,21 +243,24 @@ def clean_coords_excel(
     _check_header(header, lon_col, lat_col)
     rows: list[CsvCleanRow] = []
     output: list[list[object]] = [[*header, *_OUTPUT_COLUMNS]]
+    total = len(values)
+    failed = 0
     for index, cells in enumerate(values, 1):
         strings = [_cell_text(cell) for cell in cells]
         row = _clean_row(
             index, dict(zip(header, strings, strict=True)), lon_col, lat_col, id_col, normalize
         )
-        rows.append(row)
+        failed += row.status == "error"
+        if row_limit is None or index <= row_limit:
+            rows.append(row)
         original = cells if dst == ".xlsx" else strings
         output.append([*original, row.lon_dd, row.lat_dd, row.status, row.error])
 
-    failed = sum(row.status == "error" for row in rows)
     report = CsvCleanReport(
         input_path=str(source),
         output_path=str(target),
-        total_rows=len(rows),
-        cleaned_rows=len(rows) - failed,
+        total_rows=total,
+        cleaned_rows=total - failed,
         failed_rows=failed,
         rows=rows,
     )

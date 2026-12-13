@@ -101,3 +101,10 @@ Within each source, project variables take priority over `OPENAI_BASE_URL`, `OPE
 - 预检不重投影，也不纠偏。重投影须提供明确的坐标系依据。北京54、西安80七参数转换不在 MVP 范围内。Preflight reports risks only. Reprojection requires documented CRS justification. Beijing54/Xi'an80 seven-parameter transformations are out of scope.
 
 详见 [验证记录 / Validation](VALIDATION.md) 与 [变更日志 / Changelog](CHANGELOG.md)。
+
+## 0.2.0 批量处理说明 / Batch safeguards
+
+- CSV 列数不齐或引号损坏时，清洗会停止并保留已有目标文件。经纬度及 CASS 各字段必须分别映射。CSV cleaning stages writes and rejects ragged rows. Map each coordinate to a distinct column.
+- MCP 的 `clean_dirty_coords`、`cass_dat_bridge` 默认仅返回前 50 行或前 50 个错误。可设 `detail_limit` 为 0–500。总数和文件内容不受限制。Check `omitted_rows` or `omitted_errors` for truncation. CLI reports retain full details.
+- 编码同时可解读为 UTF-8 和 GB18030 时，请检查 `warnings`。自动模式仍优先 UTF-8，已知 GBK 来源请指定 `--source-encoding gbk`。Ambiguous bytes can produce incorrect text. Verify the source encoding before using the export.
+- 文件 CRS 与声明冲突、未知投影模式或非二维 CRS 会阻止重投影。预检无法证明坐标系正确。Verify the survey metadata even when preflight passes.

@@ -18,7 +18,15 @@ def detect_chinese_encoding(raw_bytes: bytes) -> tuple[str, float]:
     if raw_bytes.startswith(codecs.BOM_UTF8):
         return "utf-8-sig", 1.0
     try:
-        raw_bytes.decode("utf-8")
+        text = raw_bytes.decode("utf-8")
+        if not text.isascii():
+            try:
+                alternative = raw_bytes.decode("gb18030")
+            except UnicodeDecodeError:
+                pass
+            else:
+                if alternative != text:
+                    return "utf-8", 0.5
         return "utf-8", 1.0
     except UnicodeDecodeError:
         pass
@@ -139,6 +147,10 @@ def fix_cn_encoding(
         encoding, confidence = source_encoding, 1.0
 
     notes: list[str] = []
+    if source_encoding is None and encoding == "utf-8" and confidence < 1:
+        notes.append(
+            "Ambiguous UTF-8 / GB18030 bytes. Verify output or set source_encoding explicitly."
+        )
     if src == ".csv":
         text = raw.decode(encoding).removeprefix("\ufeff")
         reader = csv.reader(StringIO(text, newline=""), strict=True)

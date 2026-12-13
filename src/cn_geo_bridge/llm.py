@@ -128,6 +128,8 @@ def clean_coordinates(
     overwrite: bool = False,
     use_llm_fallback: bool = False,
     llm_config: LLMConfig | None = None,
+    *,
+    row_limit: int | None = None,
 ) -> CoordParseResult | CsvCleanReport:
     """Shared CLI and MCP dispatch for one coordinate or one table."""
     if raw is not None and input_path is None and output_path is None:
@@ -148,6 +150,7 @@ def clean_coordinates(
         id_col=id_col,
         overwrite=overwrite,
         normalize=normalize if use_llm_fallback else None,
+        row_limit=row_limit,
     )
     suffix = Path(input_path).suffix.lower()
     if suffix == ".xlsx":

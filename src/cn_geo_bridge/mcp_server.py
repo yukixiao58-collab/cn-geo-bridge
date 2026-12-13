@@ -1,12 +1,15 @@
 """The four CN-Geo-Bridge tools over MCP stdio."""
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastmcp import FastMCP
+from pydantic import Field
 
 from .llm import clean_coordinates
 from .parsers import cass, encoding
 from .validators import crs as crs_checks
+
+DetailLimit = Annotated[int, Field(ge=0, le=500)]
 
 mcp = FastMCP("cn-geo-bridge")
 
@@ -22,12 +25,14 @@ def clean_dirty_coords(
     sheet_name: str | int = 0,
     overwrite: bool = False,
     use_llm_fallback: bool = False,
+    detail_limit: DetailLimit = 50,
 ) -> dict[str, Any]:
     """Parse raw or clean CSV/XLSX to a separate file.
 
+    Returns the first detail_limit rows and full counts. Zero for counts only.
     Optional fallback sends unrecognized text to the configured model.
     """
-    return clean_coordinates(
+    result = clean_coordinates(
         raw,
         input_path,
         output_path,
@@ -37,7 +42,11 @@ def clean_dirty_coords(
         sheet_name,
         overwrite,
         use_llm_fallback,
+        row_limit=detail_limit,
     ).model_dump()
+    if "rows" in result:
+        result["omitted_rows"] = result["total_rows"] - len(result["rows"])
+    return result
 
 
 @mcp.tool
@@ -53,9 +62,13 @@ def cass_dat_bridge(
     n_col: str = "N",
     z_col: str = "Z",
     layer: str = "cass_points",
+    detail_limit: DetailLimit = 50,
 ) -> dict[str, Any]:
-    """Convert CASS DAT to/from CSV or GPKG. Confirm before replacing a separate output."""
-    return cass.cass_dat_bridge(
+    """Convert CASS DAT to/from CSV or GPKG. Confirm before replacing a separate output.
+
+    Non-strict mode returns the first detail_limit errors and full counts.
+    """
+    report = cass.cass_dat_bridge(
         input_path,
         output_path,
         crs=crs,
@@ -67,7 +80,11 @@ def cass_dat_bridge(
         n_col=n_col,
         z_col=z_col,
         layer=layer,
-    ).model_dump()
+    )
+    result = report.model_dump(exclude={"errors"})
+    result["errors"] = [e.model_dump() for e in report.errors[:detail_limit]]
+    result["omitted_errors"] = report.failed_records - len(result["errors"])
+    return result
 
 
 @mcp.tool

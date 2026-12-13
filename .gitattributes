@@ -5,3 +5,4 @@
 *.dbf binary
 *.shx binary
 sample_data/gbk_survey_points.csv binary
+sample_data/ambiguous_gbk.csv binary

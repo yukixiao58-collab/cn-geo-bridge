@@ -3,6 +3,16 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [0.2.0] - 2026-12-13
+
+- Stage CSV cleaning before publication and reject malformed row widths and duplicate mappings.
+- Block unrecognized projected patterns, swapped survey axes, non-2D CRS inputs and
+  vector CRS conflicts. Check declared Web Mercator against its area of use.
+- Flag ambiguous UTF-8 and GB18030 decodings and lower automatic confidence.
+- Limit MCP row and rejection previews to 50 by default (configurable 0–500).
+  Output files and aggregate counts remain complete.
+- Add synthetic regression fixtures and a 100,000-row CSV check.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added / 新增
@@ -23,4 +33,5 @@ All notable changes to `cn-geo-bridge` are documented in this file.
   - FastMCP stdio server (`cn-geo-bridge-mcp`) and `argparse` CLI (`cn-geo-bridge`).
   - Desensitized synthetic sample files in `sample_data/`, 191 `pytest` tests (`-W error`), `ruff` linting, GitHub Actions CI (Ubuntu & Windows, Python 3.11 & 3.12), PyPI Trusted Publishing workflow, MIT License, and bilingual Chinese + English documentation (`README.md`, `VALIDATION.md`).
 
+[0.2.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.2.0
 [0.1.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.1.0
