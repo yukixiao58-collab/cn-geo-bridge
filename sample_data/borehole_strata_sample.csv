@@ -1,0 +1,7 @@
+bh_id,top_depth,bottom_depth,lithology,top_elev,bottom_elev
+BH01,0,4,sand,100,96
+BH01,4,10,clay,96,90
+BH02,5,8,silt,115,112
+BH02,0,4,sand,120,116
+BH02,7.5,11,,112.5,108
+BH04,0,3,gravel,90,87

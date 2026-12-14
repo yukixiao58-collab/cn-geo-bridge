@@ -94,6 +94,17 @@ def _kind(x: float, y: float) -> str:
     return "projected_other"
 
 
+def _swapped_geographic(x: float, y: float) -> bool:
+    return 3 <= x <= 54 and 73 <= y <= 136
+
+
+def _swapped_projected(x: float, y: float) -> bool:
+    return _kind(x, y) == "projected_other" and _kind(y, x) in {
+        "projected_8digit_zone",
+        "projected_6digit_no_zone",
+    }
+
+
 def _check_declared(crs: CRS, report: CrsPreflightReport) -> None:
     kind = report.coordinate_kind
     issues = report.blocking_issues
@@ -180,15 +191,11 @@ def crs_preflight_check(
     )
     if china:
         report.suggested_epsg_candidates.append("EPSG:4490")
-    if any(3 <= x <= 54 and 73 <= y <= 136 for x, y in coords):
+    if any(_swapped_geographic(x, y) for x, y in coords):
         report.warnings.append("Possibly swapped latitude/longitude. Check (lon, lat) order.")
     if report.gcj02_bd09_risk:
         report.warnings.append("GCJ-02 / BD-09 may have a ~100m–700m offset from CGCS2000/WGS84.")
-    if not other_projection and any(
-        _kind(x, y) == "projected_other"
-        and _kind(y, x) in {"projected_8digit_zone", "projected_6digit_no_zone"}
-        for x, y in coords
-    ):
+    if not other_projection and any(_swapped_projected(x, y) for x, y in coords):
         report.warnings.append("Possibly swapped projected axes. Check (E, N) order.")
     if prefixed:
         zones = sorted({int(x // 1_000_000) for x in xs})

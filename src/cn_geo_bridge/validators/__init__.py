@@ -7,9 +7,11 @@ from .crs import (
     get_cached_transformer,
     reproject_coords,
 )
+from .qc import survey_point_qc
 from .reproject import reproject_coords_file
 
 __all__ = [
+    "survey_point_qc",
     "reproject_coords_file",
     "ReprojectFileReport",
     "ReprojectCoordsResult",

@@ -3,6 +3,19 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [0.4.0] - 2026-12-14
+
+- Add GIS survey point QC via `survey_point_qc` and `survey-qc`. Check IDs,
+  coordinates, axis order, elevations and bounds in CSV, XLSX, DAT and GPKG.
+- Add `borehole_strata_check` and `borehole-check` for hydrogeology and
+  engineering geology. Check depths, gaps, overlaps, final depths and layer
+  elevations with optional collars in a separate table or another XLSX sheet.
+- Keep both checks read-only by default. Export flagged rows to a separate
+  CSV or XLSX on request. CLI reports include all issues. MCP previews
+  return up to 50 issues by default and report omitted counts.
+- Activate domain profiles on both MCP launchers. The default `core` keeps
+  six tools, `gis` and `hydrogeo` each have seven, and `all` has eight.
+
 ## [0.3.0] - 2026-12-14
 
 - Add read-only `inspect_table` and `inspect-table` for CSV, XLSX, CASS DAT,
@@ -60,6 +73,7 @@ All notable changes to `cn-geo-bridge` are documented in this file.
   - FastMCP stdio server (`cn-geo-bridge-mcp`) and `argparse` CLI (`cn-geo-bridge`).
   - Desensitized synthetic sample files in `sample_data/`, 191 `pytest` tests (`-W error`), `ruff` linting, GitHub Actions CI (Ubuntu & Windows, Python 3.11 & 3.12), PyPI Trusted Publishing workflow, MIT License, and bilingual Chinese + English documentation (`README.md`, `VALIDATION.md`).
 
+[0.4.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.4.0
 [0.3.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.3.0
 [0.2.1]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.2.1
 [0.2.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.2.0

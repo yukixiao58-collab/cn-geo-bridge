@@ -13,8 +13,10 @@ from cn_geo_bridge.models import (
     CoordParseResult,
     CrsPreflightReport,
     EncodingFixReport,
+    McpBoreholeStrataQcReport,
     McpCassBridgeReport,
     McpCsvCleanReport,
+    McpSurveyPointQcReport,
     ReprojectCoordsResult,
     ReprojectFileReport,
     TableInspectReport,
@@ -229,9 +231,18 @@ def test_mcp_metadata(profile) -> None:
         ),
     }
 
+    if profile in ("gis", "all"):
+        expected["survey_point_qc"] = ((False, True, False, False), [McpSurveyPointQcReport])
+    if profile in ("hydrogeo", "all"):
+        expected["borehole_strata_check"] = (
+            (False, True, False, False),
+            [McpBoreholeStrataQcReport],
+        )
+
     async def inspect() -> None:
         async with Client(mcp_server.create_mcp_server(profile)) as client:
             tools = await client.list_tools()
+            assert len(tools) == {"core": 6, "gis": 7, "hydrogeo": 7, "all": 8}[profile]
             assert {tool.name for tool in tools} == expected.keys()
             for tool in tools:
                 flags, models = expected[tool.name]
@@ -253,6 +264,25 @@ def test_mcp_metadata(profile) -> None:
                     assert not branch.get("additionalProperties")
 
     asyncio.run(inspect())
+
+
+@pytest.mark.parametrize("command", ["survey-qc", "borehole-check"])
+def test_full_qc_cli(command, tmp_path, capsys):
+    path = tmp_path / "many.csv"
+    if command == "survey-qc":
+        path.write_text("id,lon,lat,z\n" + "A,0,0,1\n" * 60, encoding="utf8")
+        options = ["--z-col", "z", "--min-z", "2"]
+        code = "out_of_bounds_z"
+    else:
+        path.write_text("bh_id,top_depth,bottom_depth\n" + "X,0,1\n" * 60, encoding="utf8")
+        options = ["--collar-path", str(DATA / "borehole_collar_sample.csv")]
+        code = "orphan_borehole_id"
+    target = tmp_path / "flags.csv"
+    assert cli.main([command, str(path), str(target), *options]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["issue_counts"][code] == 60 and "omitted_issues" not in report
+    assert len(report["issues"]) == report["error_count"] + report["warning_count"]
+    assert target.read_text(encoding="utf8").count(code) == 60
 
 
 @pytest.mark.parametrize("sheet", ["Zone35", 1])

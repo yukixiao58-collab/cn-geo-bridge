@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 用于中国测绘与地质数据的本地命令行工具和 MCP 服务。默认无需模型，结果以 JSON 返回。  
-Local CLI and MCP server for Chinese survey and geology data. All six tools work without a model and return JSON reports.
+Local CLI and MCP server for Chinese survey and geology data. All eight tools work without a model and return JSON reports.
 
 | MCP | CLI | 功能 / Purpose |
 | --- | --- | --- |
@@ -16,6 +16,8 @@ Local CLI and MCP server for Chinese survey and geology data. All six tools work
 | `crs_preflight_check` | `crs-check` | 预检 CSV、XLSX、DAT、GPKG、SHP 的带号与偏移风险。Inspect zone prefixes, CRS evidence and GCJ-02/BD-09 risks. |
 | `inspect_table` | `inspect-table` | 只读查看表头、空值、工作表和图层。Preview CSV, XLSX, CASS DAT, GPKG or SHP and suggest ID, coordinate and depth fields. |
 | `reproject_coords` | `reproject` | 预检后另存重投影结果。Transform CSV, XLSX or one GPKG layer and measure round-trip error. MCP also accepts pairs. |
+| `survey_point_qc` | `survey-qc` | 测点质检。Check survey IDs, nearby XY, axis order, elevation and bounds in CSV, XLSX, CASS DAT or GPKG. |
+| `borehole_strata_check` | `borehole-check` | 钻孔分层质检。Check CSV/XLSX intervals, optional collars, final depths and layer elevations. |
 
 ## 快速开始 / Quickstart
 
@@ -36,6 +38,8 @@ uv run cn-geo-bridge crs-check sample_data/cgcs2000_zone35_sample.csv --x-col E 
 uv run cn-geo-bridge crs-check sample_data/crs_preflight_sample.xlsx --sheet Zone35
 uv run cn-geo-bridge inspect-table sample_data/survey_axes.csv --preview-rows 2
 uv run cn-geo-bridge inspect-table sample_data/crs_preflight_sample.xlsx --sheet Zone35
+uv run cn-geo-bridge survey-qc sample_data/survey_qc_sample.csv --z-col Z
+uv run cn-geo-bridge borehole-check sample_data/borehole_strata_sample.csv --collar-path sample_data/borehole_collar_sample.csv --lithology-col lithology --top-elev-col top_elev --bottom-elev-col bottom_elev
 uv run cn-geo-bridge reproject sample_data/survey_axes.csv output/degrees.csv --x-col Y --y-col X --source-crs EPSG:4523 --target-crs EPSG:4490 --justification "Synthetic sample uses CGCS2000 3-degree zone 35"
 ```
 
@@ -53,14 +57,36 @@ Use the justification above only for this synthetic example. For real work, prov
 查看 `max_roundtrip_error` 和 `source_units`。残差很小也不能证明坐标系选择正确。<br>
 Check the maximum XY distance after inverse transformation in source units. A small residual measures numerical consistency. Always verify the CRS independently.
 
+### 质检与标记导出 / QC and flagged tables
+
+默认只读。下列命令另存带标记的测点表或分层表。孔口表的问题见 JSON。<br>
+Both checks are strictly read-only when the output path is omitted. To review flags in a spreadsheet, supply a separate CSV or XLSX. These examples use synthetic data with deliberate errors.
+
+```sh
+uv run cn-geo-bridge survey-qc sample_data/survey_qc_sample.csv output/points_qc.xlsx --z-col Z --min-x 90 --max-x 105 --max-z 102
+uv run cn-geo-bridge borehole-check sample_data/borehole_strata_sample.csv output/strata_qc.csv --collar sample_data/borehole_collar_sample.csv --collar-x-col X --collar-y-col Y --bottom-elev-col bottom_elev
+```
+
+- 测点 / Survey. Map `--id-col` and `--x-col`, `--y-col` in longitude/Easting first order. The default `lon,lat` falls back to `E,N`. Euclidean `--coord-tolerance` defaults to `1e-6` in input units. Bounds are inclusive. DAT checks `id,code,E,N,Z` automatically. GPKG uses geometry XY and optional attributes from `--layer`. Specify `--z-col` outside DAT for height checks.
+- 钻孔 / Boreholes. The required fields default to `bh_id,top_depth,bottom_depth`. Depth increases downwards in metres. Use `--collar-elev-col` and `--final-depth-col` for metadata in a single table. A separate collar table recognizes `collar_elev` and `final_depth` by default. For two sheets use `borehole-check holes.xlsx --collar holes.xlsx --strata-sheet Layers --collar-sheet Collars`. Default depth and elevation tolerances are 0.0001 m and 0.01 m.
+- 报告 / Reports. Inspect `error_count`, `warning_count`, `issue_counts` and `issues` even on exit code 0. Each source has its own one-based data row numbers. The CLI returns all issues. MCP returns 50 by default with `detail_limit` from 0 to 500 and `omitted_issues` for the remainder. Exports retain row order and append `qc_status` and semicolon-separated `qc_issues`. Collar findings appear only in JSON.
+
 ## MCP 客户端 / MCP clients
 
 两个入口均支持 `--profile`，命令行参数优先于环境变量 `CN_GEO_MCP_PROFILE`，默认 `core`。<br>
-Both launchers accept `core`, `gis`, `hydrogeo` or `all`. An explicit flag overrides `CN_GEO_MCP_PROFILE`. The default is `core`. All four profiles expose the same six tools in 0.3.0.
+An explicit flag on either launcher overrides `CN_GEO_MCP_PROFILE`. Use one profile per server. In the JSON below replace the last argument with the profile name you need.
+
+| Profile | Tools | Scope |
+| --- | ---: | --- |
+| `core` | 6 | Default, first six tools above |
+| `gis` | 7 | Core plus `survey_point_qc` |
+| `hydrogeo` | 7 | Core plus `borehole_strata_check` |
+| `all` | 8 | Core and both QC tools |
 
 ```sh
 uv run cn-geo-bridge mcp --profile gis
 uv run cn-geo-bridge-mcp --profile hydrogeo
+uv run cn-geo-bridge mcp --profile all
 ```
 
 在 Claude Desktop、Cursor 或 T3 Code 中选择一种 stdio 配置。替换项目绝对路径，确保客户端能找到 uv。工具调用建议使用绝对文件路径。  
@@ -73,7 +99,7 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["cn-geo-bridge@0.3.0", "mcp", "--profile", "core"]
+      "args": ["cn-geo-bridge@0.4.0", "mcp", "--profile", "all"]
     }
   }
 }
@@ -82,7 +108,8 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
 也可以在命令行直接零安装体验 / Try the CLI directly. Replace the sample path with a local table if running outside the checkout.
 
 ```sh
-uvx cn-geo-bridge@0.3.0 inspect-table sample_data/survey_axes.csv
+uvx cn-geo-bridge@0.4.0 survey-qc sample_data/survey_qc_sample.csv --z-col Z
+uvx cn-geo-bridge@0.4.0 borehole-check sample_data/borehole_strata_sample.csv --collar sample_data/borehole_collar_sample.csv
 uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 ```
 
@@ -111,6 +138,10 @@ uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
    Convert `cass_points_sample.dat` in strict mode to a new `points.csv`, then preflight its E,N columns. Report the point count and any projection details I still need to confirm.
 4. 检查 `survey_axes.csv` 的候选列，再按 Y、X 顺序转换这份合成样本。<br>
    Inspect `survey_axes.csv` with `inspect_table`. This synthetic fixture uses CGCS2000 3-degree zone 35. Use `reproject_coords` with `x_col="Y"`, `y_col="X"`, EPSG:4523 to EPSG:4490 and a separate output CSV. Report counts and the maximum residual.
+5. 只读检查 `survey_qc_sample.csv` 的重号、重坐标和高程，区分警告与错误。<br>
+   With `gis` or `all`, run `survey_point_qc` on `survey_qc_sample.csv` with `z_col="Z"`. List conflicting and repeated IDs, near-coincident points and suspected axis swaps by row. Leave the output path unset.
+6. 检查钻孔分层与孔口资料，列出缺层、重叠、标高不符和遗漏的孔号。<br>
+   With `hydrogeo` or `all`, check `borehole_strata_sample.csv` against `borehole_collar_sample.csv` using `borehole_strata_check`. Map `top_elev` and `bottom_elev`. Report gaps, overlaps, elevation mismatches and unmatched IDs by source. Save strata flags to a new `layers_qc.xlsx`.
 
 `crs-check --sheet` 与 MCP `crs_preflight_check` 的 `sheet_name` 支持表名或从 0 开始的序号，默认第一张表。CSV/XLSX 默认读取 `lon,lat`，缺少该组合时尝试 `E,N`。若测量表中 X 为北坐标、Y 为东坐标，请用 `--x-col Y --y-col X`。<br>
 Select one XLSX sheet by name or zero-based index (default 0). Use numeric coordinates in longitude/Easting then latitude/Northing order. CSV/XLSX headers default to `lon,lat` with an `E,N` fallback. For survey X=Northing and Y=Easting, set `x_col="Y"` and `y_col="X"`. Check `warnings` and `blocking_issues` before relying on `ready_for_reprojection`.
@@ -126,8 +157,8 @@ MCP 参数示例 / Example arguments for `reproject_coords` using pairs (up to 5
 }
 ```
 
-六个工具都提供安全提示和结构化输出模式。表格检查和坐标预检只读，四个导出工具可在确认后覆盖独立目标文件，仅坐标清洗可选调用模型。<br>
-All six tools publish MCP safety annotations and typed JSON output schemas. Inspection and preflight are read-only. Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
+八个工具都提供安全提示和结构化输出模式。表格检查和坐标预检只读，两个质检工具默认只读。仅坐标清洗可选调用模型。<br>
+All eight tools publish MCP safety annotations and typed JSON output schemas. Inspection and preflight are read-only. Both QC tools support optional local exports. Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
 
 ## 可选本地转写 / Optional local transcription
 

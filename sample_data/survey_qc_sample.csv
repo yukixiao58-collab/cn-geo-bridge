@@ -1,0 +1,9 @@
+id,lon,lat,Z,note
+P01,104,30,100,control
+P01,104,30,100,repeated
+P01,105,31,101,conflict
+P02,104.0000004,30,102,near control
+P03,30,104,,check axes
+P04,0,0,bad,origin
+,NaN,31,100,unassigned
+P05,106,32,105,check range

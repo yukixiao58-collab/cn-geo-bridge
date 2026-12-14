@@ -2,7 +2,7 @@
 
 import argparse
 from collections.abc import Sequence
-from typing import Annotated, get_args
+from typing import Annotated
 
 from fastmcp import FastMCP
 from fastmcp.tools import tool
@@ -10,13 +10,16 @@ from mcp.types import ToolAnnotations
 from pydantic import Field, StrictFloat, TypeAdapter
 
 from .cli import ProfileName, add_profile_argument
+from .hydrogeo import borehole_strata_check as check_strata
 from .llm import clean_coordinates
 from .models import (
     CoordParseResult,
     CrsPreflightReport,
     EncodingFixReport,
+    McpBoreholeStrataQcReport,
     McpCassBridgeReport,
     McpCsvCleanReport,
+    McpSurveyPointQcReport,
     ReprojectCoordsResult,
     ReprojectFileReport,
     TableInspectReport,
@@ -24,6 +27,7 @@ from .models import (
 from .parsers import cass, encoding
 from .parsers import inspect as inspection
 from .validators import crs as crs_checks
+from .validators import survey_point_qc as check_points
 from .validators.reproject import reproject_coords_file, reproject_pairs
 
 DetailLimit = Annotated[
@@ -347,6 +351,193 @@ def reproject_coords(
     raise ValueError("Supply exactly one of coords or both input_path and output_path")
 
 
+FlaggedPath = Annotated[
+    str | None, Field(description="Separate flagged CSV or XLSX. Omit for strictly read-only QC.")
+]
+TextEncoding = Annotated[
+    str | None, Field(description="Known CSV or DAT encoding, e.g. gbk. Omit for detection.")
+]
+
+
+@tool(annotations=LOCAL_EXPORT)
+def survey_point_qc(
+    input_path: Annotated[str, Field(description="Local survey CSV, XLSX, CASS DAT or GPKG.")],
+    output_path: FlaggedPath = None,
+    id_col: Annotated[str, Field(description="Point ID header or GPKG attribute.")] = "id",
+    x_col: Annotated[str, Field(description="CSV/XLSX longitude or Easting, often Y.")] = "lon",
+    y_col: Annotated[str, Field(description="CSV/XLSX latitude or Northing, often X.")] = "lat",
+    z_col: Annotated[
+        str | None, Field(description="Optional elevation attribute. DAT always checks Z.")
+    ] = None,
+    sheet_name: SheetName = 0,
+    layer: Layer = None,
+    source_encoding: TextEncoding = None,
+    coord_tolerance: Annotated[
+        float,
+        Field(ge=0, description="Euclidean XY distance in source units. Zero requires exact XY."),
+    ] = 1e-6,
+    min_x: Annotated[
+        float | None, Field(description="Inclusive lower longitude or Easting bound.")
+    ] = None,
+    max_x: Annotated[
+        float | None, Field(description="Inclusive upper longitude or Easting bound.")
+    ] = None,
+    min_y: Annotated[
+        float | None, Field(description="Inclusive lower latitude or Northing bound.")
+    ] = None,
+    max_y: Annotated[
+        float | None, Field(description="Inclusive upper latitude or Northing bound.")
+    ] = None,
+    min_z: Annotated[
+        float | None, Field(description="Inclusive lower elevation bound. Requires Z.")
+    ] = None,
+    max_z: Annotated[
+        float | None, Field(description="Inclusive upper elevation bound. Requires Z.")
+    ] = None,
+    overwrite: Overwrite = False,
+    detail_limit: DetailLimit = 50,
+) -> McpSurveyPointQcReport:
+    """Check point IDs, nearby coordinates, suspected axis swaps, elevations and bounds.
+
+    Omitting output_path is strictly read-only. Inspect columns first. Default lon,lat
+    falls back to E,N. DAT uses ID,code,E,N,Z and GPKG uses a point or representative
+    XY from each geometry. Use source units and verify axis warnings before editing.
+    No CRS inference, coordinate repair or reprojection occurs. Confirm overwrite
+    before replacing a separate export. valid_records includes warning-only rows.
+    Check issue_counts and omitted_issues for findings beyond the one-based preview.
+    """
+    report = check_points(
+        input_path,
+        output_path,
+        id_col=id_col,
+        x_col=x_col,
+        y_col=y_col,
+        z_col=z_col,
+        sheet_name=sheet_name,
+        layer=layer,
+        source_encoding=source_encoding,
+        coord_tolerance=coord_tolerance,
+        min_x=min_x,
+        max_x=max_x,
+        min_y=min_y,
+        max_y=max_y,
+        min_z=min_z,
+        max_z=max_z,
+        overwrite=overwrite,
+    )
+    issues = report.issues[:detail_limit]
+    return McpSurveyPointQcReport(
+        **report.model_dump(exclude={"issues"}),
+        issues=issues,
+        omitted_issues=len(report.issues) - len(issues),
+    )
+
+
+@tool(annotations=LOCAL_EXPORT)
+def borehole_strata_check(
+    strata_path: Annotated[str, Field(description="CSV or XLSX with one row per layer interval.")],
+    collar_path: Annotated[
+        str | None,
+        Field(description="Optional collar CSV/XLSX. Repeat strata_path for a second worksheet."),
+    ] = None,
+    output_path: FlaggedPath = None,
+    strata_sheet_name: SheetName = 0,
+    collar_sheet_name: SheetName = 0,
+    source_encoding: TextEncoding = None,
+    bh_id_col: Annotated[str, Field(description="Strata borehole identifier.")] = "bh_id",
+    top_depth_col: Annotated[
+        str, Field(description="Layer top depth below collar in metres.")
+    ] = "top_depth",
+    bottom_depth_col: Annotated[
+        str, Field(description="Layer bottom depth below collar in metres.")
+    ] = "bottom_depth",
+    lithology_col: Annotated[
+        str | None, Field(description="Check this lithology field for blanks.")
+    ] = None,
+    collar_elev_col: Annotated[
+        str | None,
+        Field(description="Single-table collar elevation in metres or default collar table field."),
+    ] = None,
+    top_elev_col: Annotated[
+        str | None, Field(description="Recorded layer top elevation in metres.")
+    ] = None,
+    bottom_elev_col: Annotated[
+        str | None, Field(description="Recorded layer bottom elevation in metres.")
+    ] = None,
+    final_depth_col: Annotated[
+        str | None,
+        Field(description="Single-table final depth in metres or default collar table field."),
+    ] = None,
+    collar_bh_id_col: Annotated[
+        str | None, Field(description="Collar ID header. Defaults to bh_id_col.")
+    ] = None,
+    collar_x_col: Annotated[
+        str | None, Field(description="Collar X field to check for finite values.")
+    ] = None,
+    collar_y_col: Annotated[
+        str | None, Field(description="Collar Y field to check for finite values.")
+    ] = None,
+    collar_table_elev_col: Annotated[
+        str | None,
+        Field(
+            description="Collar elevation. Defaults to collar_elev_col then collar_elev if present."
+        ),
+    ] = None,
+    collar_final_depth_col: Annotated[
+        str | None,
+        Field(description="Final depth. Defaults to final_depth_col then final_depth if present."),
+    ] = None,
+    depth_tolerance: Annotated[
+        float, Field(ge=0, description="Allowed depth discrepancy in metres.")
+    ] = 1e-4,
+    elev_tolerance: Annotated[
+        float, Field(ge=0, description="Allowed elevation discrepancy in metres.")
+    ] = 0.01,
+    overwrite: Overwrite = False,
+    detail_limit: DetailLimit = 50,
+) -> McpBoreholeStrataQcReport:
+    """Check borehole intervals, final depths and elevations against optional collars.
+
+    Omitting output_path is strictly read-only. Use metres and positive-down depth.
+    Verify column mappings with inspect_table. For two sheets supply the same path
+    twice and select both sheets. Valid intervals are sorted per ID to check gaps
+    and overlaps. Layer elevation should equal collar elevation minus depth.
+    Row numbers count data records separately for each source. The flagged export
+    includes only strata rows. Review collar issues in JSON, including issue_counts
+    and omitted_issues. Confirm overwrite before replacing a separate export.
+    """
+    report = check_strata(
+        strata_path,
+        collar_path,
+        output_path,
+        strata_sheet_name=strata_sheet_name,
+        collar_sheet_name=collar_sheet_name,
+        source_encoding=source_encoding,
+        bh_id_col=bh_id_col,
+        top_depth_col=top_depth_col,
+        bottom_depth_col=bottom_depth_col,
+        lithology_col=lithology_col,
+        collar_elev_col=collar_elev_col,
+        top_elev_col=top_elev_col,
+        bottom_elev_col=bottom_elev_col,
+        final_depth_col=final_depth_col,
+        collar_bh_id_col=collar_bh_id_col,
+        collar_x_col=collar_x_col,
+        collar_y_col=collar_y_col,
+        collar_table_elev_col=collar_table_elev_col,
+        collar_final_depth_col=collar_final_depth_col,
+        depth_tolerance=depth_tolerance,
+        elev_tolerance=elev_tolerance,
+        overwrite=overwrite,
+    )
+    issues = report.issues[:detail_limit]
+    return McpBoreholeStrataQcReport(
+        **report.model_dump(exclude={"issues"}),
+        issues=issues,
+        omitted_issues=len(report.issues) - len(issues),
+    )
+
+
 _CORE = (
     clean_dirty_coords,
     cass_dat_bridge,
@@ -355,7 +546,12 @@ _CORE = (
     inspect_table,
     reproject_coords,
 )
-_PROFILE_TOOLS = {profile: _CORE for profile in get_args(ProfileName)}
+_PROFILE_TOOLS = {
+    "core": _CORE,
+    "gis": (*_CORE, survey_point_qc),
+    "hydrogeo": (*_CORE, borehole_strata_check),
+    "all": (*_CORE, survey_point_qc, borehole_strata_check),
+}
 
 
 def create_mcp_server(profile: ProfileName = "core") -> FastMCP:

@@ -7,11 +7,12 @@ import sys
 from collections.abc import Sequence
 from typing import Literal, get_args
 
+from .hydrogeo import borehole_strata_check
 from .llm import LLMConfig, clean_coordinates
 from .parsers import inspect_table
 from .parsers.cass import cass_dat_bridge
 from .parsers.encoding import fix_cn_encoding
-from .validators import crs_preflight_check_file, reproject_coords_file
+from .validators import crs_preflight_check_file, reproject_coords_file, survey_point_qc
 
 ProfileName = Literal["core", "gis", "hydrogeo", "all"]
 
@@ -89,14 +90,71 @@ def _parser() -> argparse.ArgumentParser:
     project.add_argument("--out-y-col", default="y_reproj")
     project.add_argument("--layer")
 
-    for command in (clean, cass, fix, project):
+    survey = commands.add_parser("survey-qc", help="Check survey IDs, coordinates and elevations")
+    survey.add_argument("input_path", help="CSV, XLSX, CASS DAT or GeoPackage")
+    survey.add_argument("--id-col", default="id")
+    survey.add_argument("--x-col", default="lon")
+    survey.add_argument("--y-col", default="lat")
+    survey.add_argument("--z-col")
+    survey.add_argument("--layer")
+    survey.add_argument(
+        "--coord-tolerance", type=float, default=1e-6, help="XY distance in input units"
+    )
+    for axis in "xyz":
+        survey.add_argument(f"--min-{axis}", type=float)
+        survey.add_argument(f"--max-{axis}", type=float)
+
+    borehole = commands.add_parser("borehole-check", help="Check strata and optional collars")
+    borehole.add_argument("strata_path", help="CSV or XLSX strata table")
+    borehole.add_argument("--collar-path", "--collar", help="Collar table, possibly the same XLSX")
+    for table in ("strata", "collar"):
+        borehole.add_argument(
+            f"--{table}-sheet",
+            f"--{table}-sheet-name",
+            dest=f"{table}_sheet_name",
+            default=0,
+            type=lambda s: int(s) if s.isdecimal() else s,
+        )
+    borehole.add_argument("--bh-id-col", default="bh_id")
+    borehole.add_argument("--top-depth-col", default="top_depth")
+    borehole.add_argument("--bottom-depth-col", default="bottom_depth")
+    for name in (
+        "lithology",
+        "collar-elev",
+        "top-elev",
+        "bottom-elev",
+        "final-depth",
+        "collar-bh-id",
+        "collar-x",
+        "collar-y",
+        "collar-table-elev",
+        "collar-final-depth",
+    ):
+        borehole.add_argument(f"--{name}-col")
+    borehole.add_argument(
+        "--depth-tolerance", type=float, default=1e-4, help="Depth tolerance in m"
+    )
+    borehole.add_argument(
+        "--elev-tolerance", type=float, default=0.01, help="Elevation tolerance in m"
+    )
+    for command in (survey, borehole):
+        output = command.add_mutually_exclusive_group()
+        output.add_argument(
+            "output_path",
+            nargs="?",
+            default=argparse.SUPPRESS,
+            help="Optional separate flagged CSV or XLSX",
+        )
+        output.add_argument("--output-path", "--output", help="Separate flagged CSV or XLSX")
+        command.add_argument("--source-encoding")
+    for command in (clean, cass, fix, project, survey, borehole):
         command.add_argument(
             "--overwrite", action="store_true", help="Confirm replacement of a separate output"
         )
 
     check = commands.add_parser("crs-check", help="Inspect CRS risks without reprojection")
     check.add_argument("input_path", help="CSV, XLSX, DAT, GPKG or SHP file")
-    for command in (clean, check, inspect, project):
+    for command in (clean, check, inspect, project, survey):
         command.add_argument(
             "--sheet",
             dest="sheet_name",
@@ -146,6 +204,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             report = inspect_table(**options)
         elif command == "reproject":
             report = reproject_coords_file(**options)
+        elif command == "survey-qc":
+            report = survey_point_qc(**options)
+        elif command == "borehole-check":
+            report = borehole_strata_check(**options)
         else:
             report = crs_preflight_check_file(**options)
         if sys.stdout is sys.__stdout__ and hasattr(sys.stdout, "reconfigure"):

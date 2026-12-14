@@ -1,7 +1,7 @@
 [project]
 name = "cn-geo-bridge"
-version = "0.3.0"
-description = "Local MCP server and CLI for Chinese surveying and geological data cleaning, CASS DAT conversion, GBK/UTF-8 repair, table inspection, CRS preflight and safe reprojection."
+version = "0.4.0"
+description = "Local MCP server and CLI for Chinese survey point and borehole strata QC, coordinate cleaning, CASS conversion, encoding repair, table inspection and safe reprojection."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

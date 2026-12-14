@@ -1,7 +1,9 @@
 """Public coordinate cleaning, CASS conversion and encoding repair API."""
 
+from .hydrogeo import borehole_strata_check
 from .llm import LLMConfig, clean_dirty_coords_with_fallback
 from .models import (
+    BoreholeStrataQcReport,
     CandidateColumns,
     CassBridgeReport,
     CassPoint,
@@ -12,8 +14,10 @@ from .models import (
     CsvCleanReport,
     CsvCleanRow,
     EncodingFixReport,
+    QcIssue,
     ReprojectCoordsResult,
     ReprojectFileReport,
+    SurveyPointQcReport,
     TableInspectReport,
 )
 from .parsers import clean_coords_csv, clean_coords_excel, clean_dirty_coords, inspect_table
@@ -30,9 +34,15 @@ from .validators import (
     get_cached_transformer,
     reproject_coords,
     reproject_coords_file,
+    survey_point_qc,
 )
 
 __all__ = [
+    "borehole_strata_check",
+    "BoreholeStrataQcReport",
+    "QcIssue",
+    "survey_point_qc",
+    "SurveyPointQcReport",
     "reproject_coords_file",
     "ReprojectFileReport",
     "ReprojectCoordsResult",

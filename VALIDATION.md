@@ -296,8 +296,73 @@ and temporary files. No external model or project data is needed.
 ### MCP and CLI
 
 `tests/test_mcp_and_cli.py` exercises both launchers, invalid selections and
-flag precedence over `CN_GEO_MCP_PROFILE`. A FastMCP client lists exactly six
-tools for each of `core`, `gis`, `hydrogeo` and `all`. It verifies all four
+flag precedence over `CN_GEO_MCP_PROFILE`. In 0.3.0 all profiles exposed the
+same six tools. The current FastMCP client test verifies all four
 safety flags, input descriptions and concrete output fields, including both
 union branches. It also compares CLI and MCP results, checks the 0–50 preview
 limit and exercises exclusive file or coordinate mode (up to 500 pairs).
+
+## 0.4.0 domain QC
+
+Run `uv run --locked pytest -W error -q` for the offline suite. Test inputs
+are synthetic. Both checks operate in memory without model calls.
+
+### Survey point QC
+
+- `tests/test_survey_point_qc.py` checks CSV, XLSX, CASS DAT and GeoPackage.
+  With `z_col="Z"`, `sample_data/survey_qc_sample.csv` has eight records,
+  five valid, four errors and five warnings. A row can have several issues.
+  Valid rows have no errors. Blank elevation warns, invalid elevation errors.
+- Tests cover exact zeros, non-finite values, blank IDs, inclusive bounds,
+  axis warnings, projected E/N fallback, GBK, empty geometries, representative
+  points, layer selection, extra DAT fields and nullable long integer IDs.
+  DAT record numbers skip empty lines. A malformed field count invalidates XY.
+- IDs are trimmed and case-sensitive. Compare each repeated ID to its first
+  finite XY. An exact duplicate requires equal heights if both are known.
+  Only XY separation above tolerance triggers an ID conflict. Height-only
+  differences have no separate duplicate code. Check vertical control separately.
+- Different-ID proximity flags the later row once, citing an earlier match.
+  Zero tolerance uses exact XY keys. Positive tolerances use half-radius grid
+  cells and a bounded neighbourhood. Dense neighbours use a semicircle search
+  tree to avoid all-pairs scans. Tests compare against brute force on six
+  cell arrangements and check 20,000 coincident points. Distances use input
+  units, including degrees for geographic data. Axis warnings are heuristic.
+- GPKG checks one point per geometry and reads Z only from a mapped attribute.
+  Flagged tables include the feature key and WKT. They contain no spatial layer.
+
+### Borehole strata QC
+
+- `tests/test_borehole_strata.py` covers CSV, separate Excel files and two
+  sheets of one workbook. With lithology and both layer elevation columns
+  mapped, `sample_data/borehole_strata_sample.csv` against
+  `sample_data/borehole_collar_sample.csv` yields four errors and four warnings.
+  The examples include a 1 m gap, a 0.5 m overlap and unmatched boreholes.
+- Tests check missing and duplicate collar IDs, missing coordinates, invalid
+  elevations and final depths, contradictory single-table metadata, invalid
+  depths and thickness, unordered and nested intervals, late starts, missing
+  lithology, final depth coverage and elevation tolerance boundaries.
+- Borehole count includes distinct nonblank strata IDs. For duplicate collars
+  the first record supplies metadata. Single-table mode uses the first usable
+  value of each mapped field per ID. Resolve conflicting values before relying
+  on dependent checks. Depth increases downwards in metres. Layer elevation
+  equals collar elevation minus depth. No unit or datum conversion is applied.
+- Only intervals with an ID, finite acceptable depths and positive thickness
+  enter continuity checks. Compare sorted intervals to the deepest covered
+  boundary so a nested interval cannot create an artificial gap. Incomplete
+  depth uses the maximum valid bottom. Source order and data-row IDs survive.
+
+### Exports, CLI and MCP
+
+- Tests check unchanged input bytes, protection of both paths even on overwrite,
+  reserved flag headers, duplicate mappings, unsupported suffixes and failure
+  during staged XLSX writing. Flagged tables include the selected survey or
+  strata records only. Collar issues remain in the report. One-based data
+  record numbers exclude headers. Counts refer to issues, not unique rows.
+- Excel reads cached values and exports a new value-only sheet without styles,
+  formulas or other sheets. Text that looks like a formula stays text in XLSX.
+  CSV preserves raw fields. Import untrusted CSV fields as text. Short rows
+  are padded, extra CSV fields rejected. Text detection can be ambiguous.
+- `tests/test_mcp_and_cli.py` checks six core tools, seven each for GIS and
+  hydrogeology and eight in all, with concrete schemas and safety hints.
+  Both QC tools declare local export capability. Tests check 0–500 detail
+  limits, omitted counts and untruncated CLI JSON and file exports.

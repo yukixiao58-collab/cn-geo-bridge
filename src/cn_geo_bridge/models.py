@@ -192,3 +192,56 @@ class ReprojectCoordsResult(_ReprojectionReport):
     """Transformed XY pairs in input order."""
 
     transformed_coords: list[tuple[float, float]]
+
+
+class QcIssue(BaseModel):
+    """One finding, numbered from the first data record in its source."""
+
+    row_index: int | None = Field(default=None, ge=1)
+    record_id: str | None = None
+    code: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    severity: Literal["error", "warning"]
+    message: str
+    source: str | None = None
+
+
+class _QcReport(BaseModel):
+    """Counts cover the entire input, including issues omitted from MCP previews."""
+
+    output_path: str | None = None
+    error_count: int
+    warning_count: int
+    issue_counts: dict[str, int]
+    issues: list[QcIssue]
+    warnings: list[str] = Field(default_factory=list)
+
+
+class SurveyPointQcReport(_QcReport):
+    """Valid records may have warnings but no errors."""
+
+    input_path: str
+    file_format: Literal["csv", "xlsx", "dat", "gpkg"]
+    total_records: int
+    valid_records: int
+
+
+class McpSurveyPointQcReport(SurveyPointQcReport):
+    """Survey results with bounded issue details."""
+
+    omitted_issues: int = 0
+
+
+class BoreholeStrataQcReport(_QcReport):
+    """Strata and optional collar checks with independent source row numbers."""
+
+    strata_path: str
+    collar_path: str | None = None
+    borehole_count: int
+    strata_row_count: int
+    collar_row_count: int = 0
+
+
+class McpBoreholeStrataQcReport(BoreholeStrataQcReport):
+    """Borehole results with bounded issue details."""
+
+    omitted_issues: int = 0
