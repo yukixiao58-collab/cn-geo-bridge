@@ -17,6 +17,7 @@ from ..parsers._qc import (
     read_table,
     read_text,
     text,
+    validate_header_args,
     write_flags,
 )
 from ..parsers.inspect import _layer_names, _read_gpkg
@@ -86,6 +87,8 @@ def survey_point_qc(
     y_col: str = "lat",
     z_col: str | None = None,
     sheet_name: str | int = 0,
+    header_row: int = 1,
+    header_rows: int = 1,
     layer: str | None = None,
     source_encoding: str | None = None,
     coord_tolerance: float = 1e-6,
@@ -98,8 +101,13 @@ def survey_point_qc(
     highlight: bool = False,
     overwrite: bool = False,
 ) -> SurveyPointQcReport:
-    """Check identifiers, XY patterns and optional heights without transforming points."""
+    """Check identifiers, XY patterns and optional heights without transforming points.
+
+    For CSV and XLSX, map columns by their combined header labels. Issue
+    indices start at one for the first data record after the header band.
+    """
     path = Path(input_path)
+    validate_header_args(header_row, header_rows, suffix=path.suffix.lower())
     target = export_target(output_path, overwrite, path)
     check_tolerance("coord_tolerance", coord_tolerance)
     for axis, low, high in (("x", min_x, max_x), ("y", min_y, max_y), ("z", min_z, max_z)):
@@ -117,7 +125,14 @@ def survey_point_qc(
     elif fmt == "gpkg":
         table, coords, _ = _gpkg(path, layer, target is not None)
     elif fmt in {"csv", "xlsx"}:
-        table = read_table(path, sheet_name, source_encoding, findings.warnings)
+        table = read_table(
+            path,
+            sheet_name,
+            source_encoding,
+            findings.warnings,
+            header_row=header_row,
+            header_rows=header_rows,
+        )
         x_col, y_col = _coordinate_columns(table.header, x_col, y_col, fmt.upper())
     else:
         raise ValueError("Expected a .csv, .xlsx, .dat or .gpkg file")

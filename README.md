@@ -41,11 +41,14 @@ uv run cn-geo-bridge crs-check sample_data/cgcs2000_zone35_sample.csv --x-col E 
 uv run cn-geo-bridge crs-check sample_data/crs_preflight_sample.xlsx --sheet Zone35
 uv run cn-geo-bridge inspect-table sample_data/survey_axes.csv --preview-rows 2
 uv run cn-geo-bridge inspect-table sample_data/crs_preflight_sample.xlsx --sheet Zone35
+uv run cn-geo-bridge inspect-table sample_data/lizheng_geotech_sample.xlsx --header-row 3 --header-rows 2
+uv run cn-geo-bridge survey-qc sample_data/lizheng_banner_survey.xlsx --header-row 3 --header-rows 2 --id-col 勘探点编号 --x-col "东坐标 (m)" --y-col "北坐标 (m)" --z-col "高程 (m)"
 uv run cn-geo-bridge survey-qc sample_data/survey_qc_sample.csv --z-col Z
 uv run cn-geo-bridge coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
+uv run cn-geo-bridge borehole-check sample_data/lizheng_strata_sample.csv --bh-id-col 勘探点编号 --top-depth-col "层顶深度(m)" --bottom-depth-col "层底深度(m)" --thickness-col "层厚(m)" --lithology-col 岩土名称
 uv run cn-geo-bridge borehole-check sample_data/borehole_strata_sample.csv --collar-path sample_data/borehole_collar_sample.csv --lithology-col lithology --top-elev-col top_elev --bottom-elev-col bottom_elev
 uv run cn-geo-bridge pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
-uv run cn-geo-bridge geotech-check sample_data/geotech_lab_sample.csv --bh-id-col bh_id --top-depth-col top_depth --bottom-depth-col bottom_depth --moisture-col w_pct --liquid-limit-col wl_pct --plastic-limit-col wp_pct --plasticity-index-col ip --liquidity-index-col il --saturation-col sr_pct --void-ratio-col e --specific-gravity-col gs --wet-density-col rho --dry-density-col rho_d --collar sample_data/borehole_collar_sample.csv
+uv run cn-geo-bridge geotech-check sample_data/lizheng_geotech_sample.xlsx --header-row 3 --header-rows 2 --sample-id-col 试样编号 --bh-id-col 勘探点号 --depth-range-col "取土深度 (m)" --wet-density-col "天然密度 (g/cm3)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)" --liquid-limit-col "液限 (%)" --plastic-limit-col "塑限 (%)" --void-ratio-col 孔隙比 --saturation-col "饱和度 (%)" --specific-gravity-col 比重 --collar sample_data/borehole_collar_sample.csv --collar-bh-id-col bh_id
 uv run cn-geo-bridge reproject sample_data/survey_axes.csv output/degrees.csv --x-col Y --y-col X --source-crs EPSG:4523 --target-crs EPSG:4490 --justification "Synthetic sample uses CGCS2000 3-degree zone 35"
 ```
 
@@ -105,7 +108,7 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["cn-geo-bridge@0.5.0", "mcp", "--profile", "all"]
+      "args": ["cn-geo-bridge@0.6.0", "mcp", "--profile", "all"]
     }
   }
 }
@@ -114,9 +117,10 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
 也可以在命令行直接零安装体验 / Try the CLI directly. Replace the sample path with a local table if running outside the checkout.
 
 ```sh
-uvx cn-geo-bridge@0.5.0 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
-uvx cn-geo-bridge@0.5.0 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
-uvx cn-geo-bridge@0.5.0 geotech-check sample_data/geotech_lab_sample.csv --moisture-col w_pct --liquid-limit-col wl_pct --plastic-limit-col wp_pct --saturation-col sr_pct --void-ratio-col e
+uvx cn-geo-bridge@0.6.0 inspect-table sample_data/lizheng_geotech_sample.xlsx
+uvx cn-geo-bridge@0.6.0 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
+uvx cn-geo-bridge@0.6.0 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
+uvx cn-geo-bridge@0.6.0 geotech-check sample_data/lizheng_geotech_sample.xlsx --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
 uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 ```
 

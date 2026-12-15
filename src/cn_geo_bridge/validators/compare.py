@@ -18,6 +18,7 @@ from ..parsers._qc import (
     number,
     read_table,
     text,
+    validate_header_args,
     write_flags,
 )
 from .crs import _coordinate_columns
@@ -46,6 +47,8 @@ def _read_points(
     sheet: str | int,
     layer: str | None,
     encoding: str | None,
+    header_row: int,
+    header_rows: int,
 ) -> tuple[list[_Point], CRS | None]:
     """Read all source rows, including rows that cannot participate in a match."""
     suffix = path.suffix.lower()
@@ -57,7 +60,14 @@ def _read_points(
     elif suffix == ".gpkg":
         table, coords, crs = _gpkg(path, layer, export=False, points_only=True)
     elif suffix in {".csv", ".xlsx"}:
-        table = read_table(path, sheet, encoding, findings.warnings)
+        table = read_table(
+            path,
+            sheet,
+            encoding,
+            findings.warnings,
+            header_row=header_row,
+            header_rows=header_rows,
+        )
         x_col, y_col = _coordinate_columns(table.header, x_col, y_col, suffix[1:].upper())
     else:
         raise ValueError("Expected a .csv, .xlsx, .dat or .gpkg file")
@@ -199,6 +209,10 @@ def coord_compare(
     new_z_col: str | None = None,
     baseline_sheet_name: str | int = 0,
     new_sheet_name: str | int = 0,
+    baseline_header_row: int = 1,
+    baseline_header_rows: int = 1,
+    new_header_row: int = 1,
+    new_header_rows: int = 1,
     baseline_layer: str | None = None,
     new_layer: str | None = None,
     source_encoding: str | None = None,
@@ -209,11 +223,14 @@ def coord_compare(
 ) -> CoordCompareReport:
     """Compute new minus baseline for unique IDs, with optional joined CSV/XLSX export.
 
+    CSV and XLSX header positions and heights are independent for each survey.
     New columns inherit the baseline mappings unless overridden. CASS DAT has a
     fixed Z field. Other formats need an explicit elevation column to compare Z.
     Setting z_tolerance=None retains Z statistics without applying a threshold.
     """
     base_path, new_path = Path(baseline_path), Path(new_path)
+    validate_header_args(baseline_header_row, baseline_header_rows, suffix=base_path.suffix.lower())
+    validate_header_args(new_header_row, new_header_rows, suffix=new_path.suffix.lower())
     target = export_target(output_path, overwrite, base_path, new_path)
     check_tolerance("xy_tolerance", xy_tolerance)
     if z_tolerance is not None:
@@ -239,6 +256,8 @@ def coord_compare(
         baseline_sheet_name,
         baseline_layer,
         source_encoding,
+        baseline_header_row,
+        baseline_header_rows,
     )
     new, new_crs = _read_points(
         new_path,
@@ -251,6 +270,8 @@ def coord_compare(
         new_sheet_name,
         new_layer,
         source_encoding,
+        new_header_row,
+        new_header_rows,
     )
     _check_units(base_crs, new_crs, chain(baseline, new), findings.warnings)
     duplicates = _duplicates(baseline, "baseline", findings) | _duplicates(new, "new", findings)

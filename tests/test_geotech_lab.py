@@ -161,3 +161,102 @@ def test_geotech_duplicates_orphans_and_bad_numbers(tmp_path: Path) -> None:
     assert report.issue_counts["duplicate_sample_id"] == 1
     assert report.issue_counts["missing_bh_id"] == 1
     assert report.issue_counts["missing_sample_id"] == 1
+
+
+def test_geotech_depth_range_and_unit_weight(tmp_path: Path) -> None:
+    src = tmp_path / "cn_lab.csv"
+    src.write_text(
+        "试样编号,勘探点号,取土深度(m),天然密度,干密度,重度(kN/m3)\n"
+        "SY1,BH01,2.0-2.4,1.92,1.50,18.84\n"
+        "SY2,BH01,4.5~4.9m,2.00,1.65,19.62\n"
+        "SY3,BH01,3.5,1.90,1.55,15.00\n"
+        "SY4,BH02,6.0～5.5,1.88,1.70,15.50\n"
+        "SY5,BH01,11.0-11.5,1.90,1.50,-5.0\n"
+        "SY6,BH01,bad_depth,1.90,1.50,35.0\n",
+        encoding="utf-8",
+    )
+    report = geotech_lab_check(
+        src,
+        sample_id_col="试样编号",
+        bh_id_col="勘探点号",
+        depth_range_col="取土深度(m)",
+        wet_density_col="天然密度",
+        dry_density_col="干密度",
+        unit_weight_col="重度(kN/m3)",
+        collar_path=SAMPLE_DIR / "borehole_collar_sample.csv",
+        collar_bh_id_col="bh_id",
+    )
+    assert report.valid_records == 3  # SY1, SY2, SY3 (SY3 has warning only)
+    assert report.issue_counts["unit_weight_density_mismatch"] == 3  # SY3, SY4, SY6
+    assert report.issue_counts["inverted_sample_depth"] == 1  # SY4
+    assert report.issue_counts["dry_density_exceeds_unit_weight"] == 1  # SY4 (1.7*9.81=16.68>15.5)
+    assert report.issue_counts["sample_exceeds_final_depth"] == 1  # SY5 > BH01 10m
+    assert report.issue_counts["non_positive_unit_weight"] == 1  # SY5
+    assert report.issue_counts["invalid_sample_depth"] == 1  # SY6
+    assert report.issue_counts["extreme_unit_weight"] == 1  # SY6
+
+    with pytest.raises(ValueError, match="not both"):
+        geotech_lab_check(src, top_depth_col="取土深度(m)", depth_range_col="取土深度(m)")
+    with pytest.raises(ValueError, match="gravity"):
+        geotech_lab_check(src, unit_weight_col="重度(kN/m3)", gravity=0)
+
+    # Standard Chinese/R unmeasured sentinels ('/', '-', 'NA') should not error.
+    sentinels = tmp_path / "sentinels.csv"
+    sentinels.write_text(
+        "sample_id,depth,w,wl,wp,sr\nS1,2.0-2.4,18.5,/,—,NA\nS2,-,20.0,32.0,18.0,90.0\n",
+        encoding="utf-8",
+    )
+    rep = geotech_lab_check(
+        sentinels,
+        depth_range_col="depth",
+        moisture_col="w",
+        liquid_limit_col="wl",
+        plastic_limit_col="wp",
+        saturation_col="sr",
+    )
+    assert rep.error_count == 0
+    assert rep.warning_count == 0
+
+
+def test_lizheng_merged_header_geotech_xlsx_end_to_end(tmp_path: Path) -> None:
+    from cn_geo_bridge.parsers.inspect import inspect_table
+
+    xlsx = SAMPLE_DIR / "lizheng_geotech_sample.xlsx"
+    # Row 1 is a title banner; inspect_table should suggest header_row=3.
+    banner = inspect_table(xlsx)
+    assert any("header_row=3" in w for w in banner.warnings)
+
+    # Reading with header_row=3, header_rows=2 merges vertical & unit header rows cleanly.
+    inspected = inspect_table(xlsx, header_row=3, header_rows=2)
+    col_names = [c.name for c in inspected.columns]
+    assert "试样编号" in col_names
+    assert "取土深度 (m)" in col_names
+    assert "重度 (kN/m3)" in col_names
+
+    out = tmp_path / "lizheng_geotech_qc.xlsx"
+    report = geotech_lab_check(
+        xlsx,
+        out,
+        header_row=3,
+        header_rows=2,
+        sample_id_col="试样编号",
+        bh_id_col="勘探点号",
+        depth_range_col="取土深度 (m)",
+        wet_density_col="天然密度 (g/cm3)",
+        unit_weight_col="重度 (kN/m3)",
+        moisture_col="含水率 (%)",
+        liquid_limit_col="液限 (%)",
+        plastic_limit_col="塑限 (%)",
+        void_ratio_col="孔隙比",
+        saturation_col="饱和度 (%)",
+        specific_gravity_col="比重",
+        collar_path=SAMPLE_DIR / "borehole_collar_sample.csv",
+        collar_bh_id_col="bh_id",
+        highlight=True,
+    )
+    assert report.total_records == 4
+    assert report.valid_records == 2  # SY-01 (valid clay) and SY-02 (valid NP sand)
+    assert report.issue_counts["inverted_sample_depth"] == 1  # SY-03: 5.5-5.0
+    assert report.issue_counts["unit_weight_density_mismatch"] == 1  # SY-03: 15.0 vs 1.9*9.81
+    assert report.issue_counts["sample_exceeds_final_depth"] == 1  # SY-04: 11.4 > BH01 10.0m
+    assert out.exists()

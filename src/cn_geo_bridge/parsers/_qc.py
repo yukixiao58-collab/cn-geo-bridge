@@ -3,19 +3,20 @@
 import csv
 import math
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from io import StringIO
+from itertools import islice, zip_longest
 from pathlib import Path
 from typing import Literal
 
 import openpyxl
 from openpyxl.styles import PatternFill
+from openpyxl.worksheet.worksheet import Worksheet
 
 from ..models import QcIssue
 from ._output import check_target, staged_output
 from .encoding import _detect_source
-from .inspect import _worksheet
 
 
 def text(value: object) -> str:
@@ -64,17 +65,123 @@ class Table:
             yield dict(zip(self.header, row, strict=True))
 
 
-def read_table(path: Path, sheet: str | int, encoding: str | None, warnings: list[str]) -> Table:
-    """Pad missing trailing values, but never drop excess fields."""
+def validate_header_args(header_row: int, header_rows: int, *, suffix: str = "") -> None:
+    """Check the one-based start and height before opening either survey."""
+    if isinstance(header_row, bool) or not isinstance(header_row, int) or header_row < 1:
+        raise ValueError("header_row must be an integer >= 1")
+    if (
+        isinstance(header_rows, bool)
+        or not isinstance(header_rows, int)
+        or not 1 <= header_rows <= 5
+    ):
+        raise ValueError("header_rows must be an integer between 1 and 5")
+    if suffix in {".dat", ".gpkg", ".shp"} and (header_row, header_rows) != (1, 1):
+        raise ValueError(f"header_row and header_rows are not supported for {suffix} files")
+
+
+def _combine_headers(rows: Iterable[Sequence[object]]) -> list[str]:
+    """Join labels and units column-wise, collapsing repeated merged labels."""
+    header = []
+    for column in zip_longest(*rows):
+        tokens = []
+        for value in column:
+            token = text(value)
+            if token and (not tokens or token != tokens[-1]):
+                tokens.append(token)
+        header.append(" ".join(tokens))
+    return header
+
+
+def _csv_header(reader: Iterator[list[str]], header_row: int, header_rows: int) -> list[str]:
+    """Consume the banner and header records, leaving the reader at the data."""
+    if (header_row, header_rows) == (1, 1):
+        return next(reader, [])  # Preserve literal column names for existing mappings.
+    for _ in range(header_row - 1):
+        if next(reader, None) is None:
+            return []
+    return _combine_headers(islice(reader, header_rows))
+
+
+def _worksheet(book: openpyxl.Workbook, sheet_name: str | int) -> str:
+    """Resolve a real worksheet, excluding chart sheets from numeric indices."""
+    titles = [ws.title for ws in book.worksheets]
+    if isinstance(sheet_name, int):
+        if isinstance(sheet_name, bool) or not 0 <= sheet_name < len(titles):
+            raise ValueError(f"Invalid worksheet index: {sheet_name}")
+        return titles[sheet_name]
+    if sheet_name not in titles:
+        raise ValueError(f"Unknown worksheet: {sheet_name}")
+    return sheet_name
+
+
+def _merged_table(ws: Worksheet, header_row: int, header_rows: int) -> Table:
+    """Read a header band and keep internal gaps but ignore formatted margins."""
+    last_header = header_row + header_rows - 1
+    width, last_row = 0, last_header
+    # Normal-mode iter_rows creates cells even in empty space. Read the sparse
+    # cell map directly so a single distant style cannot fill the entire sheet.
+    cells = ws._cells
+    for (row, col), cell in cells.items():
+        if row >= header_row and text(cell.value):
+            width = max(width, col)
+            last_row = max(last_row, row)
+
+    merged = {}
+    for area in ws.merged_cells.ranges:
+        if area.max_row < header_row or area.min_row > last_header:
+            continue
+        anchor = ws.cell(area.min_row, area.min_col).value
+        if not text(anchor):
+            continue
+        width = max(width, area.max_col)
+        for row in range(max(header_row, area.min_row), min(last_header, area.max_row) + 1):
+            for col in range(area.min_col, area.max_col + 1):
+                merged[row, col] = anchor
+
+    def value(row: int, col: int) -> object:
+        cell = cells.get((row, col))
+        return cell.value if cell is not None else None
+
+    columns = range(1, width + 1)
+    header = _combine_headers(
+        [merged.get((row, col), value(row, col)) for col in columns]
+        for row in range(header_row, last_header + 1)
+    )
+    rows = [
+        tuple(value(row, col) for col in columns) for row in range(last_header + 1, last_row + 1)
+    ]
+    return Table(header, rows)
+
+
+def read_table(
+    path: Path,
+    sheet: str | int,
+    encoding: str | None,
+    warnings: list[str],
+    *,
+    header_row: int = 1,
+    header_rows: int = 1,
+) -> Table:
+    """Read a one-based header band, padding short records and rejecting excess fields.
+
+    Defaults preserve literal labels and the streaming Excel reader. Custom
+    headers combine up to five rows and exclude blank CSV records. Excel
+    retains blank records between populated rows for stable issue indices.
+    """
+    validate_header_args(header_row, header_rows)
+    default_header = (header_row, header_rows) == (1, 1)
     suffix = path.suffix.lower()
     if suffix == ".csv":
         reader = csv.reader(StringIO(read_text(path, encoding, warnings), newline=""), strict=True)
-        header = next(reader, [])
-        rows = [tuple(row) for row in reader if row]
+        header = _csv_header(reader, header_row, header_rows)
+        rows = [tuple(row) for row in reader if row and (default_header or any(map(text, row)))]
     elif suffix == ".xlsx":
-        book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        book = openpyxl.load_workbook(path, read_only=default_header, data_only=True)
         try:
-            values = book[_worksheet(book, sheet)].iter_rows(values_only=True)
+            ws = book[_worksheet(book, sheet)]
+            if not default_header:
+                return _merged_table(ws, header_row, header_rows)
+            values = ws.iter_rows(values_only=True)
             header = ["" if value is None else str(value) for value in next(values, ())]
             rows = list(values)
         finally:

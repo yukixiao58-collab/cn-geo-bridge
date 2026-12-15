@@ -40,6 +40,8 @@ _STAGE_ALIASES: dict[str, str] = {
     "静水位": "monitoring",
 }
 
+_MISSING_MARKERS = {"/", "-", "--", "—", "–", "na", "n/a", "null", "none"}
+
 _DATETIME_FORMATS = (
     "%Y-%m-%d %H:%M:%S",
     "%Y-%m-%d %H:%M",
@@ -64,7 +66,8 @@ def _parse_time(value: object) -> tuple[Literal["numeric", "datetime"], float] |
     if not raw:
         return None
     try:
-        return ("datetime", datetime.fromisoformat(raw).timestamp())
+        iso = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+        return ("datetime", datetime.fromisoformat(iso).timestamp())
     except ValueError:
         pass
     for fmt in _DATETIME_FORMATS:
@@ -99,6 +102,8 @@ def pumping_test_check(
     drawdown_col: str | None = None,
     discharge_col: str | None = None,
     sheet_name: str | int = 0,
+    header_row: int = 1,
+    header_rows: int = 1,
     source_encoding: str | None = None,
     drawdown_tolerance: float = 0.01,
     unit_jump_threshold: float = 100.0,
@@ -126,7 +131,14 @@ def pumping_test_check(
     target = export_target(output_path, overwrite, path)
 
     findings = Findings()
-    table = read_table(path, sheet_name, source_encoding, findings.warnings)
+    table = read_table(
+        path,
+        sheet_name,
+        source_encoding,
+        findings.warnings,
+        header_row=header_row,
+        header_rows=header_rows,
+    )
     table.validate(
         time_col,
         level_col,
@@ -236,7 +248,8 @@ def pumping_test_check(
         h0: float | None = float(static_level) if static_level is not None else None
         if static_level_col is not None:
             raw_h0 = text(row[static_level_col])
-            parsed_h0 = number(row[static_level_col])
+            is_blank_h0 = not raw_h0 or raw_h0.casefold() in _MISSING_MARKERS
+            parsed_h0 = None if is_blank_h0 else number(row[static_level_col])
             if parsed_h0 is None:
                 findings.add(
                     "pumping",
@@ -244,7 +257,7 @@ def pumping_test_check(
                     well,
                     "invalid_static_level",
                     f"Check static water level in {static_level_col}.",
-                    "error" if raw_h0 else "warning",
+                    "warning" if is_blank_h0 else "error",
                 )
             else:
                 h0 = parsed_h0
@@ -331,7 +344,8 @@ def pumping_test_check(
 
         if drawdown_col is not None:
             raw_dd = text(row[drawdown_col])
-            s_rec = number(row[drawdown_col])
+            is_blank_dd = not raw_dd or raw_dd.casefold() in _MISSING_MARKERS
+            s_rec = None if is_blank_dd else number(row[drawdown_col])
             if s_rec is None:
                 findings.add(
                     "pumping",
@@ -339,7 +353,7 @@ def pumping_test_check(
                     well,
                     "invalid_drawdown",
                     f"Check recorded drawdown in {drawdown_col}.",
-                    "error" if raw_dd else "warning",
+                    "warning" if is_blank_dd else "error",
                 )
             else:
                 if s_rec < -drawdown_tolerance:
@@ -365,9 +379,10 @@ def pumping_test_check(
         # 5. Discharge rate checks (stage-aware).
         if discharge_col is not None:
             raw_q = text(row[discharge_col])
-            q = number(row[discharge_col])
+            is_blank_q = not raw_q or raw_q.casefold() in _MISSING_MARKERS
+            q = None if is_blank_q else number(row[discharge_col])
             if q is None:
-                if raw_q:
+                if not is_blank_q:
                     findings.add(
                         "pumping",
                         i,

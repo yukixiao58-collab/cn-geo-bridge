@@ -223,3 +223,18 @@ def test_borehole_preview():
                 assert response.is_error
 
     asyncio.run(exercise())
+
+
+def test_lizheng_strata_thickness_check():
+    report = borehole_strata_check(
+        DATA / "lizheng_strata_sample.csv",
+        bh_id_col="勘探点编号",
+        top_depth_col="层顶深度(m)",
+        bottom_depth_col="层底深度(m)",
+        thickness_col="层厚(m)",
+        lithology_col="岩土名称",
+    )
+    assert report.borehole_count == 2
+    assert report.strata_row_count == 6
+    assert report.issue_counts["thickness_mismatch"] == 1
+    assert report.issue_counts["strata_overlap"] == 1

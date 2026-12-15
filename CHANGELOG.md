@@ -3,6 +3,27 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [0.6.0] - 2026-12-15
+
+- Add multi-row and merged-cell header support (`header_row`, `header_rows` 1–5)
+  to CSV/XLSX table reading across `inspect_table`, `survey_point_qc`,
+  `coord_compare`, `borehole_strata_check`, `pumping_test_check` and
+  `geotech_lab_check` (both MCP and CLI), trimming formatted trailing blank
+  Excel rows while preserving internal row indices.
+- Add deterministic title/metadata banner detection to `inspect_table` (warning
+  with suggested `header_row`) and expand Chinese Lizheng / GB 50021 / GB/T 50123
+  candidate column keywords.
+- Add `depth_range_col` (parsing `2.0-2.4`, `4.5~4.9m`, `11.0～11.4` and single
+  depths) and `unit_weight_col` (`kN/m³`, checked against $\rho \cdot g$ and
+  $\rho_d \cdot g$) to `geotech_lab_check`.
+- Add recorded layer `thickness_col` (`层厚(m)`) consistency check to
+  `borehole_strata_check`.
+- Recognize standard unmeasured field/lab sentinels (`/`, `-`, `—`, `NA`) in
+  optional `geotech_lab_check` and `pumping_test_check` fields and support UTC
+  `Z` ISO timestamps in `pumping_test_check`.
+- Add realistic Lizheng/GB synthetic samples (`lizheng_banner_survey.xlsx`,
+  `lizheng_geotech_sample.xlsx`, `lizheng_strata_sample.csv`) and regression tests.
+
 ## [0.5.0] - 2026-12-15
 
 - Add GIS two-epoch coordinate comparison via `coord_compare` and `coord-compare`
@@ -94,6 +115,7 @@ All notable changes to `cn-geo-bridge` are documented in this file.
   - FastMCP stdio server (`cn-geo-bridge-mcp`) and `argparse` CLI (`cn-geo-bridge`).
   - Desensitized synthetic sample files in `sample_data/`, 191 `pytest` tests (`-W error`), `ruff` linting, GitHub Actions CI (Ubuntu & Windows, Python 3.11 & 3.12), PyPI Trusted Publishing workflow, MIT License, and bilingual Chinese + English documentation (`README.md`, `VALIDATION.md`).
 
+[0.6.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.6.0
 [0.5.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.5.0
 [0.4.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.4.0
 [0.3.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.3.0

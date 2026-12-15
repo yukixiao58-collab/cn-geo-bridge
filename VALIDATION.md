@@ -414,3 +414,41 @@ desensitized; real-data backtesting remains deferred until user datasets arrive.
 - `tests/test_mcp_and_cli.py` verifies exact profile counts (`core`: 6,
   `gis`: 8, `hydrogeo`: 9, `all`: 11), `ToolAnnotations`, concrete typed
   `output_schema`, bounded MCP `detail_limit` previews and full CLI reports.
+
+## 0.6.0 real-world Chinese Excel layout & field-sentinel upgrades
+
+Run `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`
+and `uv run --locked pytest -W error -q`.
+
+### Multi-row & merged headers + banner detection
+
+- `tests/test_messy_headers.py` (38 tests) and `sample_data/lizheng_banner_survey.xlsx`
+  verify `header_row` (>= 1) and `header_rows` (1–5) across CSV and XLSX in
+  `inspect_table`, `survey_point_qc`, `coord_compare`, `borehole_strata_check`,
+  `pumping_test_check` and `geotech_lab_check`.
+- Vertical and horizontal Excel merges in the header band resolve cleanly without
+  duplicate tokens; formatted trailing empty rows/columns are ignored while
+  internal blank rows are retained to preserve 1-based data row indices.
+- When `header_row == 1` on a sheet with a title/project banner, `inspect_table`
+  emits an actionable warning suggesting the probable `header_row`.
+
+### Lizheng / GB standard geotechnical & strata fields
+
+- `sample_data/lizheng_strata_sample.csv` and `tests/test_borehole_strata.py`
+  verify recorded layer `thickness_col` (`层厚(m)`) consistency against
+  `bottom_depth - top_depth`.
+- `sample_data/lizheng_geotech_sample.xlsx` and `tests/test_geotech_lab.py`
+  verify merged-header extraction, single-column sample `depth_range_col`
+  (`2.0-2.4`, `4.5~4.9m`, `11.0～11.4`, single depth `3.5`), `unit_weight_col`
+  (`重度 kN/m3`, cross-checked against $\rho \cdot g$ and $\rho_d \cdot g$),
+  and standard unmeasured sentinels (`/`, `-`, `—`, `NA`).
+- `tests/test_pumping_test.py` verifies UTC `Z` ISO timestamps and `NA`/`/`
+  missing sentinels in optional columns.
+
+### External open-dataset smoke check
+
+- An ephemeral local smoke check (not committed to the repository) ran
+  `inspect-table` and `survey-qc` on the public `openwashdata/boreholeforensicspumpingtest`
+  field CSV (203 boreholes), confirming clean inspection and flagging 19 real
+  `same_coord_different_id` proximity warnings on 2-decimal GPS records. This
+  real dataset directly motivated handling `NA`/`/`/`-` missing-value markers.

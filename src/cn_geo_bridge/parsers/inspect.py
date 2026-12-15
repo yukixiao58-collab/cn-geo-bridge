@@ -2,8 +2,9 @@
 
 import csv
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from io import StringIO
+from itertools import chain, islice
 from pathlib import Path
 
 import geopandas as gpd
@@ -12,6 +13,7 @@ import pandas as pd
 import pyogrio
 
 from ..models import ColumnSummary, TableInspectReport
+from ._qc import _csv_header, _merged_table, _worksheet, text, validate_header_args
 from .cass import read_cass_dat
 from .encoding import _detect_source, _sidecar
 
@@ -29,6 +31,10 @@ _ALIASES = {
         "孔号",
         "钻孔编号",
         "勘探孔编号",
+        "勘探点编号",
+        "勘探点号",
+        "试样编号",
+        "样号",
         "测点编号",
         "点名",
         "井号",
@@ -61,6 +67,7 @@ _ALIASES = {
         "海拔",
         "孔口标高",
         "孔口高程",
+        "地面高程",
     },
     "depth_columns": {
         "depth",
@@ -79,20 +86,65 @@ _ALIASES = {
         "终孔深度",
         "层顶深度",
         "层底深度",
+        "取土深度",
+        "取样深度",
+        "层厚",
+        "静水位",
+        "动水位",
+        "降深",
     },
 }
 
 
-def _worksheet(book: openpyxl.Workbook, sheet_name: str | int) -> str:
-    """Resolve a real worksheet, excluding chart sheets from numeric indices."""
-    titles = [ws.title for ws in book.worksheets]
-    if isinstance(sheet_name, int):
-        if isinstance(sheet_name, bool) or not 0 <= sheet_name < len(titles):
-            raise ValueError(f"Invalid worksheet index: {sheet_name}")
-        return titles[sheet_name]
-    if sheet_name not in titles:
-        raise ValueError(f"Unknown worksheet: {sheet_name}")
-    return sheet_name
+_HEADER_WORDS = set().union(
+    *_ALIASES.values(),
+    {
+        "含水率",
+        "界限含水率",
+        "液限",
+        "塑限",
+        "塑性指数",
+        "液性指数",
+        "孔隙比",
+        "抽水量",
+        "流量",
+        "水位",
+        "时间",
+        "观测时间",
+    },
+)
+
+
+def _token(name: str) -> str:
+    """Normalize separators and common unit suffixes for label matching only."""
+    token = re.sub(r"[\s_-]", "", name.casefold())
+    return re.sub(r"(?:[（(](?:m|米|°|%|％)[）)]|(?<=depth)m)$", "", token)
+
+
+def _check_banner(
+    report: TableInspectReport, header: Sequence[object], rows: Iterator[Sequence[object]]
+) -> Iterable[Sequence[object]]:
+    """Suggest a stronger header within the first 15 rows without consuming data."""
+    labels = [label for label in map(text, header) if label]
+    cues = ("工程名称", "项目名称", "记录表", "成果表")
+    if len(labels) > 2 and not any(cue in label for label in labels for cue in cues):
+        return rows
+    best = len(_HEADER_WORDS.intersection(map(_token, labels)))
+    probable = None
+    sample = list(islice(rows, 14))
+    for index, row in enumerate(sample, 2):
+        names = {v.strip() for v in row if isinstance(v, str) and v.strip()}
+        if len(names) < 3:
+            continue
+        score = len(_HEADER_WORDS.intersection(map(_token, names)))
+        if score > best:
+            best, probable = score, index
+    if probable is not None:
+        report.warnings.append(
+            "Row 1 looks like a title/metadata banner; detected probable table header "
+            f"at row {probable}. Re-run with header_row={probable}."
+        )
+    return chain(sample, rows)
 
 
 def _layer_names(path: Path, layer: str | None) -> tuple[list[str], str]:
@@ -164,8 +216,7 @@ def _headers(header: Sequence[object], report: TableInspectReport) -> None:
             report.warnings.append(f"{reason} header at column {index}. Preview uses {key}.")
         used.add(key)
         report.columns.append(ColumnSummary(name=key))
-        token = re.sub(r"[\s_-]", "", name.casefold())
-        token = re.sub(r"(?:[（(](?:m|米|°)[）)]|(?<=depth)m)$", "", token)
+        token = _token(name)
         for field, aliases in _ALIASES.items():
             if token in aliases:
                 getattr(report.candidate_columns, field).append(key)
@@ -222,12 +273,20 @@ def inspect_table(
     source_encoding: str | None = None,
     layer: str | None = None,
     preview_rows: int = 5,
+    header_row: int = 1,
+    header_rows: int = 1,
 ) -> TableInspectReport:
-    """Inspect a table, one worksheet or one vector layer without writing files."""
+    """Inspect a table, one worksheet or one vector layer without writing files.
+
+    For CSV and XLSX, header_row starts at one and header_rows spans one to
+    five rows. Default inspection suggests possible banners without skipping them.
+    """
     path = Path(input_path)
     fmt = path.suffix.lower()[1:]
     if fmt not in {"csv", "xlsx", "dat", "gpkg", "shp"}:
         raise ValueError("Expected a .csv, .xlsx, .dat, .gpkg or .shp file")
+    validate_header_args(header_row, header_rows, suffix=path.suffix.lower())
+    default_header = (header_row, header_rows) == (1, 1)
     if not 0 <= preview_rows <= 50:
         raise ValueError("preview_rows must be between 0 and 50")
     report = TableInspectReport(input_path=str(path), file_format=fmt)
@@ -248,16 +307,27 @@ def inspect_table(
         report.warnings.extend(notes)
 
     if fmt == "csv":
-        text = raw.decode(encoding).removeprefix("\ufeff")
-        reader = csv.reader(StringIO(text, newline=""))
-        _summarize(report, next(reader, []), reader, preview_rows)
+        decoded = raw.decode(encoding).removeprefix("\ufeff")
+        reader = csv.reader(StringIO(decoded, newline=""))
+        header = _csv_header(reader, header_row, header_rows)
+        if default_header:
+            rows = _check_banner(report, header, reader)
+        else:
+            rows = (row for row in reader if any(map(text, row)))
+        _summarize(report, header, rows, preview_rows)
     elif fmt == "xlsx":
-        book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        book = openpyxl.load_workbook(path, read_only=default_header, data_only=True)
         try:
             report.sheet_names = book.sheetnames
             report.active_sheet = _worksheet(book, sheet_name)
-            rows = book[report.active_sheet].iter_rows(values_only=True)
-            _summarize(report, next(rows, ()), rows, preview_rows)
+            ws = book[report.active_sheet]
+            if default_header:
+                values = ws.iter_rows(values_only=True)
+                header = next(values, ())
+                _summarize(report, header, _check_banner(report, header, values), preview_rows)
+            else:
+                table = _merged_table(ws, header_row, header_rows)
+                _summarize(report, table.header, table.rows, preview_rows)
         finally:
             book.close()
     elif fmt == "dat":

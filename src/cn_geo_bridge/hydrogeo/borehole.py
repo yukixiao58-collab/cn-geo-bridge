@@ -201,6 +201,7 @@ def borehole_strata_check(
     bh_id_col: str = "bh_id",
     top_depth_col: str = "top_depth",
     bottom_depth_col: str = "bottom_depth",
+    thickness_col: str | None = None,
     lithology_col: str | None = None,
     collar_elev_col: str | None = None,
     top_elev_col: str | None = None,
@@ -211,6 +212,10 @@ def borehole_strata_check(
     collar_y_col: str | None = None,
     collar_table_elev_col: str | None = None,
     collar_final_depth_col: str | None = None,
+    strata_header_row: int = 1,
+    strata_header_rows: int = 1,
+    collar_header_row: int = 1,
+    collar_header_rows: int = 1,
     depth_tolerance: float = 1e-4,
     elev_tolerance: float = 0.01,
     highlight: bool = False,
@@ -224,11 +229,19 @@ def borehole_strata_check(
     check_tolerance("depth_tolerance", depth_tolerance)
     check_tolerance("elev_tolerance", elev_tolerance)
     findings = Findings()
-    strata = read_table(path, strata_sheet_name, source_encoding, findings.warnings)
+    strata = read_table(
+        path,
+        strata_sheet_name,
+        source_encoding,
+        findings.warnings,
+        header_row=strata_header_row,
+        header_rows=strata_header_rows,
+    )
     strata.validate(
         bh_id_col,
         top_depth_col,
         bottom_depth_col,
+        thickness_col,
         lithology_col,
         top_elev_col,
         bottom_elev_col,
@@ -239,7 +252,14 @@ def borehole_strata_check(
     metadata: dict[str, _Meta] = {}
     collar_count = 0
     if collar:
-        table = read_table(collar, collar_sheet_name, source_encoding, findings.warnings)
+        table = read_table(
+            collar,
+            collar_sheet_name,
+            source_encoding,
+            findings.warnings,
+            header_row=collar_header_row,
+            header_rows=collar_header_rows,
+        )
         collar_count = len(table.rows)
         elevation = collar_table_elev_col or collar_elev_col
         final = collar_final_depth_col or final_depth_col
@@ -331,6 +351,37 @@ def borehole_strata_check(
             )
         elif bh and not negative:
             groups[bh].append(_Interval(i, top, bottom))
+        if thickness_col is not None:
+            raw_thick = text(row[thickness_col])
+            thick = number(row[thickness_col])
+            if thick is None:
+                findings.add(
+                    "strata",
+                    i,
+                    bh,
+                    "invalid_thickness_value",
+                    f"Supply a finite layer thickness in {thickness_col}.",
+                    "error" if raw_thick else "warning",
+                )
+            elif thick <= 0:
+                findings.add(
+                    "strata",
+                    i,
+                    bh,
+                    "non_positive_recorded_thickness",
+                    f"Layer thickness {thick:g} m in {thickness_col} must be positive.",
+                )
+            elif bottom > top:
+                expected_thick = bottom - top
+                if _different(thick, expected_thick, depth_tolerance):
+                    findings.add(
+                        "strata",
+                        i,
+                        bh,
+                        "thickness_mismatch",
+                        f"Thickness {thick:g} m in {thickness_col} != bottom - top "
+                        f"({expected_thick:g} m).",
+                    )
 
     for bh, intervals in groups.items():
         _continuity(bh, intervals, metadata.get(bh, _Meta()).final, depth_tolerance, findings)

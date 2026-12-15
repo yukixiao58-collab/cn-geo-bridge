@@ -120,9 +120,12 @@ def _parser() -> argparse.ArgumentParser:
             default=0,
             type=lambda s: int(s) if s.isdecimal() else s,
         )
+        borehole.add_argument(f"--{table}-header-row", type=int, default=1)
+        borehole.add_argument(f"--{table}-header-rows", type=int, default=1)
     borehole.add_argument("--bh-id-col", default="bh_id")
     borehole.add_argument("--top-depth-col", default="top_depth")
     borehole.add_argument("--bottom-depth-col", default="bottom_depth")
+    borehole.add_argument("--thickness-col")
     for name in (
         "lithology",
         "collar-elev",
@@ -162,6 +165,8 @@ def _parser() -> argparse.ArgumentParser:
             default=0,
             type=lambda s: int(s) if s.isdecimal() else s,
         )
+        compare.add_argument(f"--{side}-header-row", type=int, default=1)
+        compare.add_argument(f"--{side}-header-rows", type=int, default=1)
         compare.add_argument(f"--{side}-layer")
     compare.add_argument("--xy-tolerance", type=float, default=0.05)
     compare.add_argument("--z-tolerance", type=float, default=0.05)
@@ -200,6 +205,7 @@ def _parser() -> argparse.ArgumentParser:
         "bh-id",
         "top-depth",
         "bottom-depth",
+        "depth-range",
         "moisture",
         "liquid-limit",
         "plastic-limit",
@@ -210,6 +216,7 @@ def _parser() -> argparse.ArgumentParser:
         "specific-gravity",
         "wet-density",
         "dry-density",
+        "unit-weight",
         "collar-bh-id",
         "collar-final-depth",
     ):
@@ -222,10 +229,14 @@ def _parser() -> argparse.ArgumentParser:
         default=0,
         type=lambda s: int(s) if s.isdecimal() else s,
     )
+    geotech.add_argument("--collar-header-row", type=int, default=1)
+    geotech.add_argument("--collar-header-rows", type=int, default=1)
     geotech.add_argument("--index-tolerance", type=float, default=0.2)
     geotech.add_argument("--liquidity-tolerance", type=float, default=0.05)
     geotech.add_argument("--saturation-tolerance", type=float, default=0.5)
     geotech.add_argument("--density-tolerance", type=float, default=0.01)
+    geotech.add_argument("--unit-weight-tolerance", type=float, default=0.5)
+    geotech.add_argument("--gravity", type=float, default=9.81)
     geotech.add_argument("--depth-tolerance", type=float, default=1e-4)
 
     for command in (survey, borehole, compare, pumping, geotech):
@@ -257,6 +268,19 @@ def _parser() -> argparse.ArgumentParser:
             default=0,
             type=lambda s: int(s) if s.isdecimal() else s,
             help="XLSX worksheet name or zero-based index (default 0)",
+        )
+    for command in (inspect, survey, pumping, geotech):
+        command.add_argument(
+            "--header-row",
+            type=int,
+            default=1,
+            help="One-based first header row in CSV/XLSX (default 1)",
+        )
+        command.add_argument(
+            "--header-rows",
+            type=int,
+            default=1,
+            help="Number of header rows to merge in CSV/XLSX (1-5, default 1)",
         )
     check.add_argument("--declared-crs")
     for command in (check, project):

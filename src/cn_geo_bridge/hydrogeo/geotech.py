@@ -1,5 +1,7 @@
 """Deterministic physical-bound quality checks for geotechnical laboratory index tables."""
 
+import math
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -28,6 +30,41 @@ _NON_PLASTIC_MARKERS = {
     "无",
 }
 
+_MISSING_MARKERS = {"/", "-", "--", "—", "–", "na", "n/a", "null", "none"}
+
+_DEPTH_RANGE_RE = re.compile(
+    r"^\s*([+-]?\d+(?:\.\d+)?)\s*[-~～–—至]\s*([+-]?\d+(?:\.\d+)?)\s*(?:m|米)?\s*$",
+    re.IGNORECASE,
+)
+_SINGLE_DEPTH_RE = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s*(?:m|米)?\s*$", re.IGNORECASE)
+
+
+def _parse_depth_range(value: object) -> tuple[float | None, float | None, bool]:
+    """Parse single-column depth interval ('2.0-2.4', '2.0~2.4m', or '3.5').
+
+    Returns (top_depth, bottom_depth, is_invalid).
+    """
+    if isinstance(value, bool):
+        return (None, None, True)
+    num = number(value)
+    if num is not None:
+        return (num, num, False)
+    raw = text(value)
+    if not raw or raw.casefold() in _MISSING_MARKERS:
+        return (None, None, False)
+    match = _DEPTH_RANGE_RE.match(raw)
+    if match:
+        top_v, bot_v = float(match.group(1)), float(match.group(2))
+        if math.isfinite(top_v) and math.isfinite(bot_v):
+            return (top_v, bot_v, False)
+        return (None, None, True)
+    single = _SINGLE_DEPTH_RE.match(raw)
+    if single:
+        depth_v = float(single.group(1))
+        if math.isfinite(depth_v):
+            return (depth_v, depth_v, False)
+    return (None, None, True)
+
 
 __all__ = ["RatioUnit", "GeotechLabQcReport", "McpGeotechLabQcReport", "geotech_lab_check"]
 
@@ -47,7 +84,7 @@ def _parse_optional_number(
         return (None, False, False)
     raw = row[col]
     raw_text = text(raw)
-    if not raw_text:
+    if not raw_text or raw_text.casefold() in _MISSING_MARKERS:
         return (None, False, False)
     if allow_non_plastic and _is_non_plastic(raw):
         return (None, False, True)
@@ -103,6 +140,7 @@ def geotech_lab_check(
     bh_id_col: str | None = None,
     top_depth_col: str | None = None,
     bottom_depth_col: str | None = None,
+    depth_range_col: str | None = None,
     moisture_col: str | None = None,
     liquid_limit_col: str | None = None,
     plastic_limit_col: str | None = None,
@@ -113,16 +151,23 @@ def geotech_lab_check(
     specific_gravity_col: str | None = None,
     wet_density_col: str | None = None,
     dry_density_col: str | None = None,
+    unit_weight_col: str | None = None,
     collar_path: str | Path | None = None,
     collar_bh_id_col: str | None = None,
     collar_final_depth_col: str | None = None,
     sheet_name: str | int = 0,
     collar_sheet_name: str | int = 0,
+    header_row: int = 1,
+    header_rows: int = 1,
+    collar_header_row: int = 1,
+    collar_header_rows: int = 1,
     source_encoding: str | None = None,
     index_tolerance: float = 0.2,
     liquidity_tolerance: float = 0.05,
     saturation_tolerance: float = 0.5,
     density_tolerance: float = 0.01,
+    unit_weight_tolerance: float = 0.5,
+    gravity: float = 9.81,
     depth_tolerance: float = 1e-4,
     highlight: bool = False,
     overwrite: bool = False,
@@ -141,13 +186,21 @@ def geotech_lab_check(
     check_tolerance("liquidity_tolerance", liquidity_tolerance)
     check_tolerance("saturation_tolerance", saturation_tolerance)
     check_tolerance("density_tolerance", density_tolerance)
+    check_tolerance("unit_weight_tolerance", unit_weight_tolerance)
     check_tolerance("depth_tolerance", depth_tolerance)
+    if isinstance(gravity, bool) or not math.isfinite(gravity) or gravity <= 0:
+        raise ValueError("gravity must be finite and > 0")
+    if depth_range_col is not None and (top_depth_col is not None or bottom_depth_col is not None):
+        raise ValueError(
+            "Supply either depth_range_col or top_depth_col/bottom_depth_col, not both"
+        )
 
     measurement_cols = [
         col
         for col in (
             top_depth_col,
             bottom_depth_col,
+            depth_range_col,
             moisture_col,
             liquid_limit_col,
             plastic_limit_col,
@@ -158,6 +211,7 @@ def geotech_lab_check(
             specific_gravity_col,
             wet_density_col,
             dry_density_col,
+            unit_weight_col,
         )
         if col is not None
     ]
@@ -177,7 +231,14 @@ def geotech_lab_check(
     target = export_target(output_path, overwrite, *inputs)
 
     findings = Findings()
-    table = read_table(path, sheet_name, source_encoding, findings.warnings)
+    table = read_table(
+        path,
+        sheet_name,
+        source_encoding,
+        findings.warnings,
+        header_row=header_row,
+        header_rows=header_rows,
+    )
     table.validate(sample_id_col, bh_id_col, *measurement_cols)
     if not table.rows:
         findings.warnings.append("Geotechnical lab table contains no data rows.")
@@ -185,7 +246,12 @@ def geotech_lab_check(
     collars: dict[str, float | None] | None = None
     if collar_file is not None:
         collar_table = read_table(
-            collar_file, collar_sheet_name, source_encoding, findings.warnings
+            collar_file,
+            collar_sheet_name,
+            source_encoding,
+            findings.warnings,
+            header_row=collar_header_row,
+            header_rows=collar_header_rows,
         )
         c_bh = collar_bh_id_col or bh_id_col
         assert c_bh is not None
@@ -211,23 +277,38 @@ def geotech_lab_check(
             seen_samples.add(sid)
 
         # 1. Sample depth & borehole collar consistency.
-        top_d, bad_top, _ = _parse_optional_number(row, top_depth_col)
-        bot_d, bad_bot, _ = _parse_optional_number(row, bottom_depth_col)
-        if bad_top:
-            findings.add(
-                "geotech", i, sid, "invalid_sample_depth", f"Invalid number in {top_depth_col}."
-            )
-        if bad_bot:
-            findings.add(
-                "geotech", i, sid, "invalid_sample_depth", f"Invalid number in {bottom_depth_col}."
-            )
+        if depth_range_col is not None:
+            top_d, bot_d, bad_range = _parse_depth_range(row[depth_range_col])
+            if bad_range:
+                findings.add(
+                    "geotech",
+                    i,
+                    sid,
+                    "invalid_sample_depth",
+                    f"Invalid depth interval in {depth_range_col}.",
+                )
+        else:
+            top_d, bad_top, _ = _parse_optional_number(row, top_depth_col)
+            bot_d, bad_bot, _ = _parse_optional_number(row, bottom_depth_col)
+            if bad_top:
+                findings.add(
+                    "geotech", i, sid, "invalid_sample_depth", f"Invalid number in {top_depth_col}."
+                )
+            if bad_bot:
+                findings.add(
+                    "geotech",
+                    i,
+                    sid,
+                    "invalid_sample_depth",
+                    f"Invalid number in {bottom_depth_col}.",
+                )
         if top_d is not None and top_d < -depth_tolerance:
             findings.add(
                 "geotech",
                 i,
                 sid,
                 "negative_sample_depth",
-                f"Negative depth {top_d} in {top_depth_col}.",
+                f"Negative depth {top_d} in {depth_range_col or top_depth_col}.",
             )
         if bot_d is not None and bot_d < -depth_tolerance:
             findings.add(
@@ -235,7 +316,7 @@ def geotech_lab_check(
                 i,
                 sid,
                 "negative_sample_depth",
-                f"Negative depth {bot_d} in {bottom_depth_col}.",
+                f"Negative depth {bot_d} in {depth_range_col or bottom_depth_col}.",
             )
         if top_d is not None and bot_d is not None and bot_d < top_d - depth_tolerance:
             findings.add(
@@ -465,9 +546,10 @@ def geotech_lab_check(
                     "warning",
                 )
 
-        # 7. Wet & dry densities and moisture cross-check.
+        # 7. Wet & dry densities, unit weight (kN/m3) and moisture cross-checks.
         rho_val, bad_rho, _ = _parse_optional_number(row, wet_density_col)
         rhod_val, bad_rhod, _ = _parse_optional_number(row, dry_density_col)
+        gamma_val, bad_gamma, _ = _parse_optional_number(row, unit_weight_col)
         if bad_rho:
             findings.add(
                 "geotech",
@@ -484,6 +566,14 @@ def geotech_lab_check(
                 "invalid_numeric_value",
                 f"Invalid dry density in {dry_density_col}.",
             )
+        if bad_gamma:
+            findings.add(
+                "geotech",
+                i,
+                sid,
+                "invalid_numeric_value",
+                f"Invalid unit weight in {unit_weight_col}.",
+            )
         if rho_val is not None and rho_val <= 0:
             findings.add(
                 "geotech", i, sid, "non_positive_density", f"Wet density {rho_val} must be > 0."
@@ -492,6 +582,45 @@ def geotech_lab_check(
             findings.add(
                 "geotech", i, sid, "non_positive_density", f"Dry density {rhod_val} must be > 0."
             )
+        if gamma_val is not None:
+            if gamma_val <= 0:
+                findings.add(
+                    "geotech",
+                    i,
+                    sid,
+                    "non_positive_unit_weight",
+                    f"Unit weight {gamma_val} must be > 0.",
+                )
+            elif gamma_val < 10.0 or gamma_val > 30.0:
+                findings.add(
+                    "geotech",
+                    i,
+                    sid,
+                    "extreme_unit_weight",
+                    f"Unit weight {gamma_val} kN/m3 outside typical [10, 30] range.",
+                    "warning",
+                )
+            if rho_val is not None and rho_val > 0 and gamma_val > 0:
+                expected_gamma = rho_val * gravity
+                if abs(gamma_val - expected_gamma) > unit_weight_tolerance:
+                    findings.add(
+                        "geotech",
+                        i,
+                        sid,
+                        "unit_weight_density_mismatch",
+                        f"Unit weight ({gamma_val:.2f}) != rho*g ({expected_gamma:.2f} kN/m3).",
+                        "warning",
+                    )
+            if rhod_val is not None and rhod_val > 0 and gamma_val > 0:
+                if gamma_val < rhod_val * gravity - unit_weight_tolerance:
+                    findings.add(
+                        "geotech",
+                        i,
+                        sid,
+                        "dry_density_exceeds_unit_weight",
+                        f"Dry density*g ({rhod_val * gravity:.2f}) > unit weight "
+                        f"({gamma_val:.2f} kN/m3).",
+                    )
         if rho_val is not None and rhod_val is not None and rho_val > 0 and rhod_val > 0:
             if rhod_val > rho_val + density_tolerance:
                 findings.add(

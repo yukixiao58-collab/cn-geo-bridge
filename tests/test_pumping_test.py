@@ -177,3 +177,42 @@ def test_pumping_monitoring_artesian_and_empty_table(tmp_path: Path) -> None:
     assert empty_report.total_records == 0
     assert empty_report.well_count == 0
     assert empty_report.warnings
+
+
+def test_pumping_utc_iso_z_timestamps(tmp_path: Path) -> None:
+    src = tmp_path / "utc.csv"
+    src.write_text(
+        "ts,wl,q\n"
+        "2024-03-10T08:00:00Z,12.10,4.5\n"
+        "2024-03-10T08:05:00Z,13.40,4.5\n"
+        "2024-03-10T08:10:00Z,14.00,4.5\n",
+        encoding="utf-8",
+    )
+    report = pumping_test_check(
+        src,
+        level_mode="depth_to_water",
+        time_col="ts",
+        level_col="wl",
+        discharge_col="q",
+        static_level=12.10,
+    )
+    assert report.error_count == 0
+    assert report.warning_count == 0
+    assert report.max_drawdown == pytest.approx(1.9)
+
+    # 'NA' / '/' in optional discharge during recovery should be treated as blank, not error.
+    na_src = tmp_path / "na.csv"
+    na_src.write_text(
+        "stage,t,wl,q\nrecovery,0,14.0,NA\nrecovery,5,13.0,/\n",
+        encoding="utf-8",
+    )
+    na_report = pumping_test_check(
+        na_src,
+        level_mode="depth_to_water",
+        stage_col="stage",
+        time_col="t",
+        level_col="wl",
+        discharge_col="q",
+    )
+    assert na_report.error_count == 0
+    assert na_report.warning_count == 0
