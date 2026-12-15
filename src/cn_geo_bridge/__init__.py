@@ -1,6 +1,6 @@
 """Public coordinate cleaning, CASS conversion and encoding repair API."""
 
-from .hydrogeo import borehole_strata_check
+from .hydrogeo import borehole_strata_check, geotech_lab_check, pumping_test_check
 from .llm import LLMConfig, clean_dirty_coords_with_fallback
 from .models import (
     BoreholeStrataQcReport,
@@ -9,11 +9,14 @@ from .models import (
     CassPoint,
     CassRowError,
     ColumnSummary,
+    CoordCompareReport,
     CoordParseResult,
     CrsPreflightReport,
     CsvCleanReport,
     CsvCleanRow,
     EncodingFixReport,
+    GeotechLabQcReport,
+    PumpingTestQcReport,
     QcIssue,
     ReprojectCoordsResult,
     ReprojectFileReport,
@@ -29,6 +32,7 @@ from .parsers.cass import (
 )
 from .parsers.encoding import detect_chinese_encoding, fix_cn_encoding
 from .validators import (
+    coord_compare,
     crs_preflight_check,
     crs_preflight_check_file,
     get_cached_transformer,
@@ -38,6 +42,12 @@ from .validators import (
 )
 
 __all__ = [
+    "coord_compare",
+    "CoordCompareReport",
+    "pumping_test_check",
+    "PumpingTestQcReport",
+    "geotech_lab_check",
+    "GeotechLabQcReport",
     "borehole_strata_check",
     "BoreholeStrataQcReport",
     "QcIssue",

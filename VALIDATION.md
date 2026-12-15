@@ -366,3 +366,51 @@ are synthetic. Both checks operate in memory without model calls.
   hydrogeology and eight in all, with concrete schemas and safety hints.
   Both QC tools declare local export capability. Tests check 0–500 detail
   limits, omitted counts and untruncated CLI JSON and file exports.
+
+## 0.5.0 dual-track comparison, hydrogeology QC and XLSX highlighting
+
+Run `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`
+and `uv run --locked pytest -W error -q`. All fixtures are synthetic and
+desensitized; real-data backtesting remains deferred until user datasets arrive.
+
+### Two-epoch coordinate comparison (`coord_compare` / `coord-compare`)
+
+- `tests/test_coord_compare.py` covers CSV, XLSX, CASS DAT and GeoPackage
+  comparisons, including mixed formats (e.g. DAT vs CSV), joined CSV/XLSX
+  exports and optional `--highlight` cell fills (`FADBD8` red for errors,
+  `FCF3CF` amber for warnings, keeping formula-like strings inert).
+- Textual IDs preserve leading zeros (`"001"` != `"1"`). Duplicate IDs on
+  either side are flagged and excluded from matching and added/removed counts.
+- Deltas are strictly `new - baseline`. Planar RMSE is computed over valid XY
+  pairs only, separate XY/Z comparison counts are reported, unavailable stats
+  return `None`, and each tolerance-exceeding point is counted once.
+- GeoPackage inputs retain CRS metadata, reject incompatible known CRSs and
+  non-point geometries, never silently reproject, and warn when CRS is unknown
+  or coordinates are geographic degrees (evaluated in raw source units).
+
+### Pumping test & water-level QC (`pumping_test_check` / `pumping-check`)
+
+- `tests/test_pumping_test.py` and `sample_data/pumping_test_sample.csv` test
+  both `elevation` ($s = H_0 - H$) and `depth_to_water` ($s = D - D_0$) modes,
+  numeric elapsed times and ISO/Excel datetimes, Chinese and English stage
+  labels, and explicit static levels (never inferred from row 1).
+- Time monotonicity and duplicates are checked in original row order per
+  `(well, stage)` so recovery stages may reset elapsed time to 0 and permit
+  zero discharge. Suspected unit-mix jumps and negative artesian water depth
+  are emitted as warnings.
+
+### Geotechnical lab physical-bound QC (`geotech_lab_check` / `geotech-check`)
+
+- `tests/test_geotech_lab.py` and `sample_data/geotech_lab_sample.csv` test
+  both `percent` and `fraction` ratio conventions, non-plastic markers (`NP`,
+  `无塑性`, `无`), Atterberg consistency ($I_P$ in percentage points, $I_L$
+  dimensionless, skipping derived checks when $I_P \le 0$), saturation bounds,
+  void ratio, specific gravity, wet/dry densities, three-phase ($S_r e = w G_s$)
+  and $\rho_d = \rho/(1+w)$ warnings, plus optional borehole collar depth checks
+  protecting both input files.
+
+### MCP profiles & CLI
+
+- `tests/test_mcp_and_cli.py` verifies exact profile counts (`core`: 6,
+  `gis`: 8, `hydrogeo`: 9, `all`: 11), `ToolAnnotations`, concrete typed
+  `output_schema`, bounded MCP `detail_limit` previews and full CLI reports.

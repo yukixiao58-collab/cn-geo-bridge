@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 import openpyxl
+from openpyxl.styles import PatternFill
 
 from ..models import QcIssue
 from ._output import check_target, staged_output
@@ -137,7 +138,13 @@ def export_target(output: str | Path | None, overwrite: bool, *inputs: Path) -> 
 
 
 def write_flags(
-    table: Table, issues: list[QcIssue], source: str, target: Path, overwrite: bool
+    table: Table,
+    issues: list[QcIssue],
+    source: str,
+    target: Path,
+    overwrite: bool,
+    *,
+    highlight: bool = False,
 ) -> None:
     """Write only the selected table, never attaching collar flags to strata rows."""
     flags = ("qc_status", "qc_issues")
@@ -162,6 +169,11 @@ def write_flags(
             with staged.open("w", encoding="utf-8", newline="") as stream:
                 csv.writer(stream).writerows(records())
         else:
+            fills = {
+                status: PatternFill(fill_type="solid", start_color=color, end_color=color)
+                for status, color in (("error", "FADBD8"), ("warning", "FCF3CF"))
+                if highlight
+            }
             book = openpyxl.Workbook()
             try:
                 sheet = book.active
@@ -174,6 +186,8 @@ def write_flags(
                         cell = sheet.cell(i, j, value)
                         if isinstance(value, str):
                             cell.data_type = "s"  # Keep literal text such as '=1' inert.
+                        if j > len(table.header) and row[-2] in fills:
+                            cell.fill = fills[row[-2]]
                 book.save(staged)
             finally:
                 book.close()

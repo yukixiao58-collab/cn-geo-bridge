@@ -5,6 +5,7 @@ from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
+from pyproj import CRS
 
 from ..models import SurveyPointQcReport
 from ..parsers._qc import (
@@ -37,13 +38,15 @@ def _dat(path: Path, encoding: str | None, warnings: list[str]) -> tuple[Table, 
 
 
 def _gpkg(
-    path: Path, layer: str | None, export: bool
-) -> tuple[Table, list[tuple[float, float] | None]]:
+    path: Path, layer: str | None, export: bool, *, points_only: bool = False
+) -> tuple[Table, list[tuple[float, float] | None], CRS | None]:
     """Read attributes, feature keys and geometry without editing the layer."""
     _, selected = _layer_names(path, layer)
     frame, options = _read_gpkg(path, selected)
     if not isinstance(frame, gpd.GeoDataFrame):
         raise ValueError("Expected a spatial GeoPackage layer")
+    if points_only and (frame.geom_type.dropna() != "Point").any():
+        raise ValueError(f"GeoPackage layer {selected!r} must contain only Point geometries")
     attributes = frame.drop(columns=frame.geometry.name)
     header = [options["FID"], *attributes.columns, options["GEOMETRY_NAME"]]
     rows, coords = [], []
@@ -67,7 +70,7 @@ def _gpkg(
         else:
             point = geom if geom.geom_type == "Point" else geom.representative_point()
             coords.append(None if point.is_empty else (point.x, point.y))
-    return Table(header, rows), coords
+    return Table(header, rows), coords, frame.crs
 
 
 def _outside(value: float, low: float | None, high: float | None) -> bool:
@@ -92,6 +95,7 @@ def survey_point_qc(
     max_y: float | None = None,
     min_z: float | None = None,
     max_z: float | None = None,
+    highlight: bool = False,
     overwrite: bool = False,
 ) -> SurveyPointQcReport:
     """Check identifiers, XY patterns and optional heights without transforming points."""
@@ -111,7 +115,7 @@ def survey_point_qc(
         table, malformed = _dat(path, source_encoding, findings.warnings)
         id_col, x_col, y_col, z_col = "id", "E", "N", "Z"
     elif fmt == "gpkg":
-        table, coords = _gpkg(path, layer, target is not None)
+        table, coords, _ = _gpkg(path, layer, target is not None)
     elif fmt in {"csv", "xlsx"}:
         table = read_table(path, sheet_name, source_encoding, findings.warnings)
         x_col, y_col = _coordinate_columns(table.header, x_col, y_col, fmt.upper())
@@ -219,7 +223,7 @@ def survey_point_qc(
     findings.issues.sort(key=lambda issue: issue.row_index or 0)
     invalid = {issue.row_index for issue in findings.issues if issue.severity == "error"}
     if target:
-        write_flags(table, findings.issues, "survey", target, overwrite)
+        write_flags(table, findings.issues, "survey", target, overwrite, highlight=highlight)
     return SurveyPointQcReport(
         input_path=str(path),
         output_path=str(target) if target else None,

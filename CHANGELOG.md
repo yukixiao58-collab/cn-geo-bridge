@@ -3,6 +3,27 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [0.5.0] - 2026-12-15
+
+- Add GIS two-epoch coordinate comparison via `coord_compare` and `coord-compare`
+  (`--profile gis` / `all`), preserving leading-zero textual IDs, excluding duplicate
+  IDs from matching, rejecting incompatible known GPKG CRSs and non-point geometries,
+  and reporting `new - baseline` deltas, planar RMSE, separate XY/Z counts and joined
+  flagged exports.
+- Add hydrogeology groundwater pumping/water-level QC via `pumping_test_check` and
+  `pumping-check` (`--profile hydrogeo` / `all`), requiring explicit `level_mode`
+  (`elevation` or `depth_to_water`), never inferring static level from row 1, checking
+  per-well/stage time order, permitting zero discharge in recovery/monitoring, and
+  warning on suspected unit mixing.
+- Add geotechnical lab physical-bound QC via `geotech_lab_check` and `geotech-check`
+  (`--profile hydrogeo` / `all`), requiring explicit `ratio_unit` and at least one
+  mapped measurement column, recognizing non-plastic markers (`NP`, `无塑性`),
+  checking Atterberg/saturation/void-ratio/density/depth bounds plus three-phase
+  warnings, and supporting optional borehole collar depth validation.
+- Add optional `highlight=True` / `--highlight` cell-fill styling on `qc_status` and
+  `qc_issues` columns for all `.xlsx` QC exports (zero new dependencies).
+- Expand MCP profiles to `core` (6), `gis` (8), `hydrogeo` (9) and `all` (11).
+
 ## [0.4.0] - 2026-12-14
 
 - Add GIS survey point QC via `survey_point_qc` and `survey-qc`. Check IDs,
@@ -73,6 +94,7 @@ All notable changes to `cn-geo-bridge` are documented in this file.
   - FastMCP stdio server (`cn-geo-bridge-mcp`) and `argparse` CLI (`cn-geo-bridge`).
   - Desensitized synthetic sample files in `sample_data/`, 191 `pytest` tests (`-W error`), `ruff` linting, GitHub Actions CI (Ubuntu & Windows, Python 3.11 & 3.12), PyPI Trusted Publishing workflow, MIT License, and bilingual Chinese + English documentation (`README.md`, `VALIDATION.md`).
 
+[0.5.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.5.0
 [0.4.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.4.0
 [0.3.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.3.0
 [0.2.1]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.2.1

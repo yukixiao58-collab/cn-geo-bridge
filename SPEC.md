@@ -36,41 +36,48 @@ Two cross-cutting tools needed by both GIS and hydrogeology/geology workflows, p
    - Preserve original attributes, write via staged atomic output to a separate destination file, and report round-trip maximum residual check (`source -> target -> source`) plus total/converted/failed counts.
    - Strictly block unverified CRS assumptions and Beijing54/Xi'an80 7-parameter transforms.
 
-### MCP Profile Selection (v0.3.0)
+### MCP Profile Selection (v0.3.0+)
 - `cn-geo-bridge mcp` / `--profile core`: Core 6 tools (`clean_dirty_coords`, `cass_dat_bridge`, `fix_cn_encoding`, `crs_preflight_check`, `inspect_table`, `reproject_coords`).
-- `--profile gis`: Core + GIS/surveying QC tools (v0.4.0+).
-- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (v0.4.0+).
-- `--profile all`: All registered tools.
+- `--profile gis`: Core + GIS/surveying QC tools (`survey_point_qc`, `coord_compare` — 8 tools in v0.5.0).
+- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (`borehole_strata_check`, `pumping_test_check`, `geotech_lab_check` — 9 tools in v0.5.0).
+- `--profile all`: All registered tools (11 tools in v0.5.0).
 
 ---
 
-## Phase 3: Dual-Track Domain Profiles (v0.4.0+)
-Add focused, deterministic domain QC tools on top of the shared core without bloating the default MCP tool list.
+## Phase 3: Dual-Track Domain Profiles (v0.4.0 – v0.5.0)
+Add focused, deterministic domain QC tools on top of the shared core without bloating the default MCP tool list. All flagged `.xlsx` exports support optional `highlight=True` cell fills on `qc_status` and `qc_issues` (via `openpyxl.styles.PatternFill`, zero new dependencies).
 
 ### Track A: GIS & Surveying (`--profile gis`)
-7. `survey_point_qc` *(Read-only by default; optional flagged CSV/XLSX report to a new file)*:
+7. `survey_point_qc` *(v0.4.0, completed; read-only by default; optional flagged CSV/XLSX export)*:
    - Deterministic quality checks on survey tables (`.csv`, `.xlsx`, `.dat`, `.gpkg`):
      - Duplicate point IDs, same-ID-different-coordinates, same-coordinates-different-ID.
      - Missing/non-finite coordinates or elevations, exact `(0, 0)` coordinates.
      - Suspected X/Y axis swap (including Chinese surveying N/E vs GIS E/N order).
      - Optional user-supplied bounding box or elevation range check.
    - Return structured summary counts plus bounded anomaly details (with line/row number, point ID, issue code, and suggested action).
+8. `coord_compare` *(v0.5.0; read-only by default; optional joined flagged CSV/XLSX export)*:
+   - Compare two epochs/versions of survey points (`.csv`, `.xlsx`, `.dat`, `.gpkg`) by textual point ID (preserving leading zeros).
+   - Exclude duplicate IDs on either side from matching and added/removed classification; reject incompatible known CRSs and non-point GeoPackage geometries; warn on unknown CRS or geographic-degree units (never silently reproject or treat degrees as metres).
+   - Compute `new - baseline` deltas (`dx`, `dy`, `d_planar`, `dz`), separate XY/Z comparison counts, planar RMSE over valid XY pairs, max planar/Z diffs, and count each tolerance-exceeding point once.
 
 ### Track B: Hydrogeology & Engineering Geology (`--profile hydrogeo`)
-Start with deterministic physical and geometric rules grounded in standard engineering-geology and hydrogeology definitions (independent of proprietary commercial formats):
+Deterministic physical and geometric rules grounded in standard engineering-geology and hydrogeology definitions (independent of proprietary commercial formats):
 
-8. `borehole_strata_check` *(v0.4.0 primary hydrogeo tool; read-only by default; optional flagged export)*:
+9. `borehole_strata_check` *(v0.4.0, completed; read-only by default; optional flagged export)*:
    - Validate borehole collar tables and/or strata/lithology interval tables (`.csv`, `.xlsx`):
      - Duplicate borehole IDs, missing collar coordinates/elevation, non-positive final depth.
      - Depth interval continuity per borehole: `top_depth < 0`, `bottom_depth <= top_depth` (zero/negative thickness), overlapping intervals, depth gaps, unsorted rows.
      - Consistency against final borehole depth (strata bottom exceeding final depth or unmatched borehole IDs).
      - Elevation consistency: verify `collar_elevation - depth` matches recorded layer elevation within user-configurable tolerance.
-9. `pumping_test_check` *(v0.4.x follow-up, guided by course/teaching Excel templates)*:
-   - Deterministic checks on groundwater pumping/recovery test and water-level tables:
-     - Non-monotonic or duplicate timestamps, negative/inconsistent drawdown ($s = H_0 - H$), non-positive discharge rate, missing readings, and suspected unit mixing (cm vs m).
-10. `geotech_lab_check` *(v0.4.x follow-up, guided by course/teaching Excel templates)*:
-    - Deterministic physical-bound checks on soil/rock laboratory index tables:
-      - Negative moisture content ($w < 0$), plastic limit $\ge$ liquid limit ($w_P \ge w_L$), degree of saturation outside $[0, 100\%]$, non-positive void ratio ($e \le 0$), dry density exceeding wet density ($\rho_d > \rho$), and sample depth exceeding borehole depth.
+10. `pumping_test_check` *(v0.5.0; read-only by default; optional flagged export)*:
+    - Deterministic checks on groundwater pumping/recovery test and water-level tables (`.csv`, `.xlsx`):
+      - Require explicit `level_mode` (`"elevation"` using $s = H_0 - H$, or `"depth_to_water"` using $s = D - D_0$); never infer static level from the first reading.
+      - Check timestamps/elapsed time in original order per well and stage (non-monotonic, duplicate, negative, or mixed time formats).
+      - Flag negative drawdown, drawdown mismatch against static level, negative discharge, non-positive discharge during pumping (permitting zero discharge in recovery/monitoring), and suspected unit-mixing warnings.
+11. `geotech_lab_check` *(v0.5.0; read-only by default; optional flagged export)*:
+    - Deterministic physical-bound checks on soil/rock laboratory index tables (`.csv`, `.xlsx`), with optional borehole collar table for depth checks:
+      - Require explicit `ratio_unit` (`"percent"` or `"fraction"`) and at least one mapped measurement column; keep $I_P$ in percentage points and $I_L$ dimensionless; recognize non-plastic markers (`NP`, `无塑性`, etc.) and skip derived formulas when $I_P \le 0$.
+      - Flag negative moisture, $w_P \ge w_L$, $I_P$/$I_L$ inconsistencies, saturation outside $[0, 100\% + \text{tol}]$, non-positive void ratio/specific gravity/density, $\rho_d > \rho$, sample depth errors/exceeding borehole final depth, plus warnings for extreme-but-possible values and three-phase/density-moisture discrepancies.
 
 ---
 

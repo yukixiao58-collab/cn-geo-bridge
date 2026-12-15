@@ -2,7 +2,7 @@
 
 import argparse
 from collections.abc import Sequence
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastmcp import FastMCP
 from fastmcp.tools import tool
@@ -11,6 +11,8 @@ from pydantic import Field, StrictFloat, TypeAdapter
 
 from .cli import ProfileName, add_profile_argument
 from .hydrogeo import borehole_strata_check as check_strata
+from .hydrogeo import geotech_lab_check as check_geotech
+from .hydrogeo import pumping_test_check as check_pumping
 from .llm import clean_coordinates
 from .models import (
     CoordParseResult,
@@ -18,7 +20,10 @@ from .models import (
     EncodingFixReport,
     McpBoreholeStrataQcReport,
     McpCassBridgeReport,
+    McpCoordCompareReport,
     McpCsvCleanReport,
+    McpGeotechLabQcReport,
+    McpPumpingTestQcReport,
     McpSurveyPointQcReport,
     ReprojectCoordsResult,
     ReprojectFileReport,
@@ -26,6 +31,7 @@ from .models import (
 )
 from .parsers import cass, encoding
 from .parsers import inspect as inspection
+from .validators import coord_compare as compare_coords
 from .validators import crs as crs_checks
 from .validators import survey_point_qc as check_points
 from .validators.reproject import reproject_coords_file, reproject_pairs
@@ -354,6 +360,12 @@ def reproject_coords(
 FlaggedPath = Annotated[
     str | None, Field(description="Separate flagged CSV or XLSX. Omit for strictly read-only QC.")
 ]
+Highlight = Annotated[
+    bool,
+    Field(
+        description="Color qc_status and qc_issues cells in XLSX exports (error=red, warn=amber)."
+    ),
+]
 TextEncoding = Annotated[
     str | None, Field(description="Known CSV or DAT encoding, e.g. gbk. Omit for detection.")
 ]
@@ -394,6 +406,7 @@ def survey_point_qc(
     max_z: Annotated[
         float | None, Field(description="Inclusive upper elevation bound. Requires Z.")
     ] = None,
+    highlight: Highlight = False,
     overwrite: Overwrite = False,
     detail_limit: DetailLimit = 50,
 ) -> McpSurveyPointQcReport:
@@ -423,6 +436,7 @@ def survey_point_qc(
         max_y=max_y,
         min_z=min_z,
         max_z=max_z,
+        highlight=highlight,
         overwrite=overwrite,
     )
     issues = report.issues[:detail_limit]
@@ -493,6 +507,7 @@ def borehole_strata_check(
     elev_tolerance: Annotated[
         float, Field(ge=0, description="Allowed elevation discrepancy in metres.")
     ] = 0.01,
+    highlight: Highlight = False,
     overwrite: Overwrite = False,
     detail_limit: DetailLimit = 50,
 ) -> McpBoreholeStrataQcReport:
@@ -528,10 +543,293 @@ def borehole_strata_check(
         collar_final_depth_col=collar_final_depth_col,
         depth_tolerance=depth_tolerance,
         elev_tolerance=elev_tolerance,
+        highlight=highlight,
         overwrite=overwrite,
     )
     issues = report.issues[:detail_limit]
     return McpBoreholeStrataQcReport(
+        **report.model_dump(exclude={"issues"}),
+        issues=issues,
+        omitted_issues=len(report.issues) - len(issues),
+    )
+
+
+@tool(annotations=LOCAL_EXPORT)
+def coord_compare(
+    baseline_path: Annotated[
+        str, Field(description="Baseline survey CSV, XLSX, CASS DAT or point GPKG.")
+    ],
+    new_path: Annotated[
+        str, Field(description="Comparison/re-survey CSV, XLSX, CASS DAT or point GPKG.")
+    ],
+    output_path: FlaggedPath = None,
+    id_col: Annotated[str, Field(description="Baseline textual point ID column.")] = "id",
+    x_col: Annotated[
+        str, Field(description="Baseline longitude or Easting column, often survey Y.")
+    ] = "lon",
+    y_col: Annotated[
+        str, Field(description="Baseline latitude or Northing column, often survey X.")
+    ] = "lat",
+    z_col: Annotated[
+        str | None, Field(description="Optional baseline elevation column. DAT uses Z.")
+    ] = None,
+    new_id_col: Annotated[
+        str | None, Field(description="New-file point ID column. Defaults to id_col.")
+    ] = None,
+    new_x_col: Annotated[
+        str | None, Field(description="New-file X/Easting column. Defaults to x_col.")
+    ] = None,
+    new_y_col: Annotated[
+        str | None, Field(description="New-file Y/Northing column. Defaults to y_col.")
+    ] = None,
+    new_z_col: Annotated[
+        str | None, Field(description="New-file elevation column. Defaults to z_col.")
+    ] = None,
+    baseline_sheet_name: SheetName = 0,
+    new_sheet_name: SheetName = 0,
+    baseline_layer: Layer = None,
+    new_layer: Layer = None,
+    source_encoding: TextEncoding = None,
+    xy_tolerance: Annotated[
+        float, Field(ge=0, description="Maximum allowed planar delta in source units.")
+    ] = 0.05,
+    z_tolerance: Annotated[
+        float | None, Field(ge=0, description="Maximum allowed |dz|. Omit to skip Z checks.")
+    ] = 0.05,
+    highlight: Highlight = False,
+    overwrite: Overwrite = False,
+    detail_limit: DetailLimit = 50,
+) -> McpCoordCompareReport:
+    """Compare two survey epochs by unique textual point ID (deltas = new - baseline).
+
+    Omitting output_path is strictly read-only. Preserves leading zeros in IDs and
+    excludes duplicate IDs on either side from matching and added/removed counts.
+    Rejects incompatible known CRSs and non-point GeoPackage layers; never reprojects.
+    Deltas and tolerances use raw source units (warned for geographic degrees or
+    unknown CRS). Review rmse_planar, exceeding_tolerance_count, issue_counts and
+    omitted_issues. Confirm overwrite before replacing a separate export.
+    """
+    report = compare_coords(
+        baseline_path,
+        new_path,
+        output_path,
+        id_col=id_col,
+        x_col=x_col,
+        y_col=y_col,
+        z_col=z_col,
+        new_id_col=new_id_col,
+        new_x_col=new_x_col,
+        new_y_col=new_y_col,
+        new_z_col=new_z_col,
+        baseline_sheet_name=baseline_sheet_name,
+        new_sheet_name=new_sheet_name,
+        baseline_layer=baseline_layer,
+        new_layer=new_layer,
+        source_encoding=source_encoding,
+        xy_tolerance=xy_tolerance,
+        z_tolerance=z_tolerance,
+        highlight=highlight,
+        overwrite=overwrite,
+    )
+    issues = report.issues[:detail_limit]
+    return McpCoordCompareReport(
+        **report.model_dump(exclude={"issues"}),
+        issues=issues,
+        omitted_issues=len(report.issues) - len(issues),
+    )
+
+
+@tool(annotations=LOCAL_EXPORT)
+def pumping_test_check(
+    input_path: Annotated[str, Field(description="CSV or XLSX pumping/water-level table.")],
+    level_mode: Annotated[
+        Literal["elevation", "depth_to_water"],
+        Field(description="Required convention: elevation (s=H0-H) or depth_to_water (s=D-D0)."),
+    ],
+    output_path: FlaggedPath = None,
+    time_col: Annotated[
+        str, Field(description="Elapsed numeric time or ISO datetime column.")
+    ] = "time_min",
+    level_col: Annotated[
+        str, Field(description="Water elevation or depth-to-water column in metres.")
+    ] = "water_level",
+    well_id_col: Annotated[
+        str | None, Field(description="Optional well identifier column.")
+    ] = None,
+    stage_col: Annotated[
+        str | None, Field(description="Optional stage column (pumping/recovery/monitoring).")
+    ] = None,
+    static_level: Annotated[
+        float | None,
+        Field(description="Explicit constant static water level/depth. Never inferred from row 1."),
+    ] = None,
+    static_level_col: Annotated[
+        str | None, Field(description="Explicit per-row static water level/depth column.")
+    ] = None,
+    drawdown_col: Annotated[
+        str | None, Field(description="Optional recorded drawdown column to cross-check.")
+    ] = None,
+    discharge_col: Annotated[
+        str | None, Field(description="Optional discharge rate column (zero allowed in recovery).")
+    ] = None,
+    sheet_name: SheetName = 0,
+    source_encoding: TextEncoding = None,
+    drawdown_tolerance: Annotated[
+        float, Field(ge=0, description="Allowed drawdown discrepancy in metres.")
+    ] = 0.01,
+    unit_jump_threshold: Annotated[
+        float, Field(ge=0, description="Step jump threshold triggering unit-mix warning.")
+    ] = 100.0,
+    highlight: Highlight = False,
+    overwrite: Overwrite = False,
+    detail_limit: DetailLimit = 50,
+) -> McpPumpingTestQcReport:
+    """Check pumping, recovery and water-level tables for time, drawdown and discharge QC.
+
+    Omitting output_path is strictly read-only. Requires explicit level_mode and
+    never infers static water level from the first reading. Checks time monotonicity
+    in original row order per well and stage, allows zero discharge during recovery
+    and monitoring, and flags suspected unit-mix jumps as warnings. Review
+    issue_counts and omitted_issues. Confirm overwrite before replacing an export.
+    """
+    report = check_pumping(
+        input_path,
+        output_path,
+        level_mode=level_mode,
+        time_col=time_col,
+        level_col=level_col,
+        well_id_col=well_id_col,
+        stage_col=stage_col,
+        static_level=static_level,
+        static_level_col=static_level_col,
+        drawdown_col=drawdown_col,
+        discharge_col=discharge_col,
+        sheet_name=sheet_name,
+        source_encoding=source_encoding,
+        drawdown_tolerance=drawdown_tolerance,
+        unit_jump_threshold=unit_jump_threshold,
+        highlight=highlight,
+        overwrite=overwrite,
+    )
+    issues = report.issues[:detail_limit]
+    return McpPumpingTestQcReport(
+        **report.model_dump(exclude={"issues"}),
+        issues=issues,
+        omitted_issues=len(report.issues) - len(issues),
+    )
+
+
+@tool(annotations=LOCAL_EXPORT)
+def geotech_lab_check(
+    input_path: Annotated[str, Field(description="CSV or XLSX geotechnical lab index table.")],
+    output_path: FlaggedPath = None,
+    ratio_unit: Annotated[
+        Literal["percent", "fraction"],
+        Field(description="Unit for moisture, Atterberg limits and saturation (default percent)."),
+    ] = "percent",
+    sample_id_col: Annotated[str, Field(description="Sample identifier column.")] = "sample_id",
+    bh_id_col: Annotated[
+        str | None, Field(description="Borehole ID column (required if collar_path is supplied).")
+    ] = None,
+    top_depth_col: Annotated[
+        str | None, Field(description="Sample top depth below collar in metres.")
+    ] = None,
+    bottom_depth_col: Annotated[
+        str | None, Field(description="Sample bottom depth below collar in metres.")
+    ] = None,
+    moisture_col: Annotated[str | None, Field(description="Moisture content w column.")] = None,
+    liquid_limit_col: Annotated[str | None, Field(description="Liquid limit wL column.")] = None,
+    plastic_limit_col: Annotated[str | None, Field(description="Plastic limit wP column.")] = None,
+    plasticity_index_col: Annotated[
+        str | None, Field(description="Plasticity index IP column (percentage points).")
+    ] = None,
+    liquidity_index_col: Annotated[
+        str | None, Field(description="Liquidity index IL column (dimensionless).")
+    ] = None,
+    saturation_col: Annotated[
+        str | None, Field(description="Degree of saturation Sr column.")
+    ] = None,
+    void_ratio_col: Annotated[str | None, Field(description="Void ratio e column.")] = None,
+    specific_gravity_col: Annotated[
+        str | None, Field(description="Specific gravity Gs column.")
+    ] = None,
+    wet_density_col: Annotated[str | None, Field(description="Wet/bulk density column.")] = None,
+    dry_density_col: Annotated[str | None, Field(description="Dry density column.")] = None,
+    collar_path: Annotated[
+        str | None,
+        Field(description="Optional collar CSV/XLSX to verify sample depth <= final_depth."),
+    ] = None,
+    collar_bh_id_col: Annotated[
+        str | None, Field(description="Collar borehole ID column. Defaults to bh_id_col.")
+    ] = None,
+    collar_final_depth_col: Annotated[
+        str | None, Field(description="Collar final depth column. Defaults to final_depth.")
+    ] = None,
+    sheet_name: SheetName = 0,
+    collar_sheet_name: SheetName = 0,
+    source_encoding: TextEncoding = None,
+    index_tolerance: Annotated[
+        float, Field(ge=0, description="Allowed IP discrepancy in percentage points.")
+    ] = 0.2,
+    liquidity_tolerance: Annotated[
+        float, Field(ge=0, description="Allowed dimensionless IL discrepancy.")
+    ] = 0.05,
+    saturation_tolerance: Annotated[
+        float, Field(ge=0, description="Allowed saturation overshoot above 100% (points).")
+    ] = 0.5,
+    density_tolerance: Annotated[
+        float, Field(ge=0, description="Allowed dry-vs-wet density tolerance.")
+    ] = 0.01,
+    depth_tolerance: Annotated[
+        float, Field(ge=0, description="Allowed sample depth tolerance in metres.")
+    ] = 1e-4,
+    highlight: Highlight = False,
+    overwrite: Overwrite = False,
+    detail_limit: DetailLimit = 50,
+) -> McpGeotechLabQcReport:
+    """Validate physical bounds and phase relations in geotechnical laboratory index tables.
+
+    Omitting output_path is strictly read-only. Map at least one measurement or depth
+    column. Specify ratio_unit (percent or fraction) for w, wL, wP and Sr; IP stays in
+    percentage points and IL is dimensionless. Recognizes non-plastic markers (NP,
+    无塑性) and skips derived formulas when IP <= 0. Physically extreme but possible
+    values and three-phase discrepancies emit warnings. Confirm overwrite before
+    replacing an export.
+    """
+    report = check_geotech(
+        input_path,
+        output_path,
+        ratio_unit=ratio_unit,
+        sample_id_col=sample_id_col,
+        bh_id_col=bh_id_col,
+        top_depth_col=top_depth_col,
+        bottom_depth_col=bottom_depth_col,
+        moisture_col=moisture_col,
+        liquid_limit_col=liquid_limit_col,
+        plastic_limit_col=plastic_limit_col,
+        plasticity_index_col=plasticity_index_col,
+        liquidity_index_col=liquidity_index_col,
+        saturation_col=saturation_col,
+        void_ratio_col=void_ratio_col,
+        specific_gravity_col=specific_gravity_col,
+        wet_density_col=wet_density_col,
+        dry_density_col=dry_density_col,
+        collar_path=collar_path,
+        collar_bh_id_col=collar_bh_id_col,
+        collar_final_depth_col=collar_final_depth_col,
+        sheet_name=sheet_name,
+        collar_sheet_name=collar_sheet_name,
+        source_encoding=source_encoding,
+        index_tolerance=index_tolerance,
+        liquidity_tolerance=liquidity_tolerance,
+        saturation_tolerance=saturation_tolerance,
+        density_tolerance=density_tolerance,
+        depth_tolerance=depth_tolerance,
+        highlight=highlight,
+        overwrite=overwrite,
+    )
+    issues = report.issues[:detail_limit]
+    return McpGeotechLabQcReport(
         **report.model_dump(exclude={"issues"}),
         issues=issues,
         omitted_issues=len(report.issues) - len(issues),
@@ -546,11 +844,13 @@ _CORE = (
     inspect_table,
     reproject_coords,
 )
+_GIS = (survey_point_qc, coord_compare)
+_HYDROGEO = (borehole_strata_check, pumping_test_check, geotech_lab_check)
 _PROFILE_TOOLS = {
     "core": _CORE,
-    "gis": (*_CORE, survey_point_qc),
-    "hydrogeo": (*_CORE, borehole_strata_check),
-    "all": (*_CORE, survey_point_qc, borehole_strata_check),
+    "gis": (*_CORE, *_GIS),
+    "hydrogeo": (*_CORE, *_HYDROGEO),
+    "all": (*_CORE, *_GIS, *_HYDROGEO),
 }
 
 

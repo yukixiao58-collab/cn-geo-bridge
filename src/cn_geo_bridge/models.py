@@ -245,3 +245,65 @@ class McpBoreholeStrataQcReport(BoreholeStrataQcReport):
     """Borehole results with bounded issue details."""
 
     omitted_issues: int = 0
+
+
+class CoordCompareReport(_QcReport):
+    """Matches count unique IDs even when one of the measurements is invalid."""
+
+    baseline_path: str
+    new_path: str
+    baseline_format: Literal["csv", "xlsx", "dat", "gpkg"]
+    new_format: Literal["csv", "xlsx", "dat", "gpkg"]
+    baseline_records: int
+    new_records: int
+    matched_count: int
+    xy_compared_count: int
+    z_compared_count: int
+    added_count: int
+    removed_count: int
+    exceeding_tolerance_count: int
+    max_planar_diff: float | None = None
+    rmse_planar: float | None = None
+    max_z_diff: float | None = None
+
+
+class McpCoordCompareReport(CoordCompareReport):
+    """Comparison totals with bounded issue details."""
+
+    omitted_issues: int = 0
+
+
+class PumpingTestQcReport(_QcReport):
+    """Pumping, recovery and water-level table quality check summary."""
+
+    input_path: str
+    file_format: Literal["csv", "xlsx"]
+    level_mode: Literal["elevation", "depth_to_water"]
+    well_count: int
+    total_records: int
+    valid_records: int
+    max_drawdown: float | None = None
+
+
+class McpPumpingTestQcReport(PumpingTestQcReport):
+    """Pumping test results with bounded issue details."""
+
+    omitted_issues: int = 0
+
+
+class GeotechLabQcReport(_QcReport):
+    """Geotechnical laboratory physical-bound quality check summary."""
+
+    input_path: str
+    collar_path: str | None = None
+    file_format: Literal["csv", "xlsx"]
+    ratio_unit: Literal["percent", "fraction"]
+    total_records: int
+    valid_records: int
+    checked_parameters: list[str]
+
+
+class McpGeotechLabQcReport(GeotechLabQcReport):
+    """Geotechnical lab results with bounded issue details."""
+
+    omitted_issues: int = 0

@@ -15,7 +15,10 @@ from cn_geo_bridge.models import (
     EncodingFixReport,
     McpBoreholeStrataQcReport,
     McpCassBridgeReport,
+    McpCoordCompareReport,
     McpCsvCleanReport,
+    McpGeotechLabQcReport,
+    McpPumpingTestQcReport,
     McpSurveyPointQcReport,
     ReprojectCoordsResult,
     ReprojectFileReport,
@@ -233,16 +236,25 @@ def test_mcp_metadata(profile) -> None:
 
     if profile in ("gis", "all"):
         expected["survey_point_qc"] = ((False, True, False, False), [McpSurveyPointQcReport])
+        expected["coord_compare"] = ((False, True, False, False), [McpCoordCompareReport])
     if profile in ("hydrogeo", "all"):
         expected["borehole_strata_check"] = (
             (False, True, False, False),
             [McpBoreholeStrataQcReport],
         )
+        expected["pumping_test_check"] = (
+            (False, True, False, False),
+            [McpPumpingTestQcReport],
+        )
+        expected["geotech_lab_check"] = (
+            (False, True, False, False),
+            [McpGeotechLabQcReport],
+        )
 
     async def inspect() -> None:
         async with Client(mcp_server.create_mcp_server(profile)) as client:
             tools = await client.list_tools()
-            assert len(tools) == {"core": 6, "gis": 7, "hydrogeo": 7, "all": 8}[profile]
+            assert len(tools) == {"core": 6, "gis": 8, "hydrogeo": 9, "all": 11}[profile]
             assert {tool.name for tool in tools} == expected.keys()
             for tool in tools:
                 flags, models = expected[tool.name]
@@ -483,3 +495,152 @@ def test_inspect_and_reproject_commands(tmp_path, capsys):
                 ).is_error
 
     asyncio.run(check())
+
+
+def test_v050_cli_and_mcp_tools(tmp_path: Path, capsys) -> None:
+    # 1. GIS coord-compare CLI + highlighted XLSX export
+    cmp_out = tmp_path / "cmp.xlsx"
+    assert (
+        cli.main(
+            [
+                "coord-compare",
+                str(DATA / "coord_compare_base.csv"),
+                str(DATA / "coord_compare_new.csv"),
+                str(cmp_out),
+                "--z-col",
+                "Z",
+                "--highlight",
+            ]
+        )
+        == 0
+    )
+    cmp_report = json.loads(capsys.readouterr().out)
+    assert cmp_report["matched_count"] >= 1
+    assert cmp_out.exists()
+
+    # 2. Hydrogeo pumping-check CLI
+    assert (
+        cli.main(
+            [
+                "pumping-check",
+                str(DATA / "pumping_test_sample.csv"),
+                "--level-mode",
+                "depth_to_water",
+                "--level-col",
+                "water_depth_m",
+                "--well-id-col",
+                "well_id",
+                "--stage-col",
+                "stage",
+                "--static-level-col",
+                "static_depth_m",
+                "--drawdown-col",
+                "drawdown_m",
+                "--discharge-col",
+                "discharge_m3h",
+            ]
+        )
+        == 0
+    )
+    pump_report = json.loads(capsys.readouterr().out)
+    assert pump_report["well_count"] == 2
+    assert pump_report["issue_counts"]["non_monotonic_time"] == 1
+
+    # 3. Hydrogeo geotech-check CLI
+    assert (
+        cli.main(
+            [
+                "geotech-check",
+                str(DATA / "geotech_lab_sample.csv"),
+                "--bh-id-col",
+                "bh_id",
+                "--top-depth-col",
+                "top_depth",
+                "--bottom-depth-col",
+                "bottom_depth",
+                "--moisture-col",
+                "w_pct",
+                "--liquid-limit-col",
+                "wl_pct",
+                "--plastic-limit-col",
+                "wp_pct",
+                "--plasticity-index-col",
+                "ip",
+                "--liquidity-index-col",
+                "il",
+                "--saturation-col",
+                "sr_pct",
+                "--void-ratio-col",
+                "e",
+                "--specific-gravity-col",
+                "gs",
+                "--wet-density-col",
+                "rho",
+                "--dry-density-col",
+                "rho_d",
+                "--collar",
+                str(DATA / "borehole_collar_sample.csv"),
+            ]
+        )
+        == 0
+    )
+    geo_report = json.loads(capsys.readouterr().out)
+    assert geo_report["total_records"] == 6
+    assert geo_report["valid_records"] == 2
+
+    # 4. MCP calls with detail_limit truncation across all profile
+    async def check_mcp() -> None:
+        async with Client(mcp_server.create_mcp_server("all")) as client:
+            c_res = (
+                await client.call_tool(
+                    "coord_compare",
+                    {
+                        "baseline_path": str(DATA / "coord_compare_base.csv"),
+                        "new_path": str(DATA / "coord_compare_new.csv"),
+                        "z_col": "Z",
+                        "detail_limit": 2,
+                    },
+                )
+            ).structured_content
+            assert len(c_res["issues"]) == 2
+            assert c_res["omitted_issues"] == (c_res["error_count"] + c_res["warning_count"] - 2)
+
+            p_res = (
+                await client.call_tool(
+                    "pumping_test_check",
+                    {
+                        "input_path": str(DATA / "pumping_test_sample.csv"),
+                        "level_mode": "depth_to_water",
+                        "level_col": "water_depth_m",
+                        "well_id_col": "well_id",
+                        "stage_col": "stage",
+                        "static_level_col": "static_depth_m",
+                        "drawdown_col": "drawdown_m",
+                        "discharge_col": "discharge_m3h",
+                        "detail_limit": 2,
+                    },
+                )
+            ).structured_content
+            assert len(p_res["issues"]) == 2
+            assert p_res["omitted_issues"] > 0
+
+            g_res = (
+                await client.call_tool(
+                    "geotech_lab_check",
+                    {
+                        "input_path": str(DATA / "geotech_lab_sample.csv"),
+                        "moisture_col": "w_pct",
+                        "liquid_limit_col": "wl_pct",
+                        "plastic_limit_col": "wp_pct",
+                        "saturation_col": "sr_pct",
+                        "void_ratio_col": "e",
+                        "wet_density_col": "rho",
+                        "dry_density_col": "rho_d",
+                        "detail_limit": 2,
+                    },
+                )
+            ).structured_content
+            assert len(g_res["issues"]) == 2
+            assert g_res["omitted_issues"] > 0
+
+    asyncio.run(check_mcp())

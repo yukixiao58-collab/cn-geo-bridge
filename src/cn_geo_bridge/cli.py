@@ -7,12 +7,17 @@ import sys
 from collections.abc import Sequence
 from typing import Literal, get_args
 
-from .hydrogeo import borehole_strata_check
+from .hydrogeo import borehole_strata_check, geotech_lab_check, pumping_test_check
 from .llm import LLMConfig, clean_coordinates
 from .parsers import inspect_table
 from .parsers.cass import cass_dat_bridge
 from .parsers.encoding import fix_cn_encoding
-from .validators import crs_preflight_check_file, reproject_coords_file, survey_point_qc
+from .validators import (
+    coord_compare,
+    crs_preflight_check_file,
+    reproject_coords_file,
+    survey_point_qc,
+)
 
 ProfileName = Literal["core", "gis", "hydrogeo", "all"]
 
@@ -137,7 +142,93 @@ def _parser() -> argparse.ArgumentParser:
     borehole.add_argument(
         "--elev-tolerance", type=float, default=0.01, help="Elevation tolerance in m"
     )
-    for command in (survey, borehole):
+
+    compare = commands.add_parser("coord-compare", help="Compare two survey coordinate epochs")
+    compare.add_argument("baseline_path", help="Baseline CSV, XLSX, CASS DAT or point GPKG")
+    compare.add_argument("new_path", help="Comparison CSV, XLSX, CASS DAT or point GPKG")
+    compare.add_argument("--id-col", default="id")
+    compare.add_argument("--x-col", default="lon")
+    compare.add_argument("--y-col", default="lat")
+    compare.add_argument("--z-col")
+    compare.add_argument("--new-id-col")
+    compare.add_argument("--new-x-col")
+    compare.add_argument("--new-y-col")
+    compare.add_argument("--new-z-col")
+    for side in ("baseline", "new"):
+        compare.add_argument(
+            f"--{side}-sheet",
+            f"--{side}-sheet-name",
+            dest=f"{side}_sheet_name",
+            default=0,
+            type=lambda s: int(s) if s.isdecimal() else s,
+        )
+        compare.add_argument(f"--{side}-layer")
+    compare.add_argument("--xy-tolerance", type=float, default=0.05)
+    compare.add_argument("--z-tolerance", type=float, default=0.05)
+    compare.add_argument("--no-z-tolerance", dest="z_tolerance", action="store_const", const=None)
+
+    pumping = commands.add_parser(
+        "pumping-check", help="Check pumping/recovery and water-level tables"
+    )
+    pumping.add_argument("input_path", help="CSV or XLSX pumping/water-level table")
+    pumping.add_argument(
+        "--level-mode",
+        required=True,
+        choices=("elevation", "depth_to_water"),
+        help="Water level convention: elevation (s=H0-H) or depth_to_water (s=D-D0)",
+    )
+    pumping.add_argument("--time-col", default="time_min")
+    pumping.add_argument("--level-col", default="water_level")
+    for name in ("well-id", "stage", "static-level", "drawdown", "discharge"):
+        pumping.add_argument(f"--{name}-col")
+    pumping.add_argument("--static-level", type=float)
+    pumping.add_argument("--drawdown-tolerance", type=float, default=0.01)
+    pumping.add_argument("--unit-jump-threshold", type=float, default=100.0)
+
+    geotech = commands.add_parser(
+        "geotech-check", help="Check geotechnical laboratory index tables"
+    )
+    geotech.add_argument("input_path", help="CSV or XLSX geotechnical lab table")
+    geotech.add_argument(
+        "--ratio-unit",
+        default="percent",
+        choices=("percent", "fraction"),
+        help="Unit for w, wL, wP and Sr (default percent)",
+    )
+    geotech.add_argument("--sample-id-col", default="sample_id")
+    for name in (
+        "bh-id",
+        "top-depth",
+        "bottom-depth",
+        "moisture",
+        "liquid-limit",
+        "plastic-limit",
+        "plasticity-index",
+        "liquidity-index",
+        "saturation",
+        "void-ratio",
+        "specific-gravity",
+        "wet-density",
+        "dry-density",
+        "collar-bh-id",
+        "collar-final-depth",
+    ):
+        geotech.add_argument(f"--{name}-col")
+    geotech.add_argument("--collar-path", "--collar", help="Optional collar CSV or XLSX")
+    geotech.add_argument(
+        "--collar-sheet",
+        "--collar-sheet-name",
+        dest="collar_sheet_name",
+        default=0,
+        type=lambda s: int(s) if s.isdecimal() else s,
+    )
+    geotech.add_argument("--index-tolerance", type=float, default=0.2)
+    geotech.add_argument("--liquidity-tolerance", type=float, default=0.05)
+    geotech.add_argument("--saturation-tolerance", type=float, default=0.5)
+    geotech.add_argument("--density-tolerance", type=float, default=0.01)
+    geotech.add_argument("--depth-tolerance", type=float, default=1e-4)
+
+    for command in (survey, borehole, compare, pumping, geotech):
         output = command.add_mutually_exclusive_group()
         output.add_argument(
             "output_path",
@@ -147,14 +238,19 @@ def _parser() -> argparse.ArgumentParser:
         )
         output.add_argument("--output-path", "--output", help="Separate flagged CSV or XLSX")
         command.add_argument("--source-encoding")
-    for command in (clean, cass, fix, project, survey, borehole):
+        command.add_argument(
+            "--highlight",
+            action="store_true",
+            help="Highlight qc_status and qc_issues cells in XLSX exports",
+        )
+    for command in (clean, cass, fix, project, survey, borehole, compare, pumping, geotech):
         command.add_argument(
             "--overwrite", action="store_true", help="Confirm replacement of a separate output"
         )
 
     check = commands.add_parser("crs-check", help="Inspect CRS risks without reprojection")
     check.add_argument("input_path", help="CSV, XLSX, DAT, GPKG or SHP file")
-    for command in (clean, check, inspect, project, survey):
+    for command in (clean, check, inspect, project, survey, pumping, geotech):
         command.add_argument(
             "--sheet",
             dest="sheet_name",
@@ -208,6 +304,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             report = survey_point_qc(**options)
         elif command == "borehole-check":
             report = borehole_strata_check(**options)
+        elif command == "coord-compare":
+            report = coord_compare(**options)
+        elif command == "pumping-check":
+            report = pumping_test_check(**options)
+        elif command == "geotech-check":
+            report = geotech_lab_check(**options)
         else:
             report = crs_preflight_check_file(**options)
         if sys.stdout is sys.__stdout__ and hasattr(sys.stdout, "reconfigure"):

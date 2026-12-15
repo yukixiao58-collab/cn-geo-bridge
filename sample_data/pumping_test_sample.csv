@@ -1,0 +1,10 @@
+well_id,stage,time_min,static_depth_m,water_depth_m,drawdown_m,discharge_m3h
+W01,pumping,0,5.00,5.00,0.00,12.5
+W01,pumping,5,5.00,6.20,1.20,12.5
+W01,pumping,10,5.00,7.10,2.50,12.5
+W01,pumping,10,5.00,7.40,2.40,12.5
+W01,pumping,8,5.00,7.50,2.50,0
+W01,recovery,0,5.00,7.50,2.50,0
+W01,recovery,15,5.00,4.80,-0.20,0
+W02,pumping,0,6.00,6.00,0.00,10.0
+W02,pumping,5,6.00,620.00,614.00,10.0

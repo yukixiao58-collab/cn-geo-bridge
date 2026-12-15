@@ -213,6 +213,7 @@ def borehole_strata_check(
     collar_final_depth_col: str | None = None,
     depth_tolerance: float = 1e-4,
     elev_tolerance: float = 0.01,
+    highlight: bool = False,
     overwrite: bool = False,
 ) -> BoreholeStrataQcReport:
     """Check a strata table alone or join collars by trimmed, case-sensitive borehole ID."""
@@ -335,7 +336,7 @@ def borehole_strata_check(
         _continuity(bh, intervals, metadata.get(bh, _Meta()).final, depth_tolerance, findings)
     findings.issues.sort(key=lambda issue: (issue.source != "collar", issue.row_index or 0))
     if target:
-        write_flags(strata, findings.issues, "strata", target, overwrite)
+        write_flags(strata, findings.issues, "strata", target, overwrite, highlight=highlight)
     return BoreholeStrataQcReport(
         strata_path=str(path),
         collar_path=str(collar) if collar else None,
