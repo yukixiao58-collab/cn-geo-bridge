@@ -6,14 +6,26 @@ from collections.abc import Iterable, Iterator, Sequence
 from io import StringIO
 from itertools import chain, islice
 from pathlib import Path
+from xml.etree.ElementTree import iterparse
 
 import geopandas as gpd
 import openpyxl
 import pandas as pd
 import pyogrio
+from openpyxl.utils import range_boundaries
+from openpyxl.worksheet._read_only import ReadOnlyWorksheet
+from openpyxl.worksheet.worksheet import Worksheet
+from openpyxl.xml.constants import SHEET_MAIN_NS
 
 from ..models import ColumnSummary, TableInspectReport
-from ._qc import _csv_header, _merged_table, _worksheet, text, validate_header_args
+from ._qc import (
+    _csv_header,
+    _merged_table,
+    _worksheet,
+    text,
+    validate_header_args,
+    warn_unused_merge_flag,
+)
 from .cass import read_cass_dat
 from .encoding import _detect_source, _sidecar
 
@@ -266,6 +278,22 @@ def _summarize(
         )
 
 
+def _has_data_merges(ws: Worksheet | ReadOnlyWorksheet, first_data_row: int) -> bool:
+    """Check for merges strictly inside data rows without loading a second workbook."""
+    if isinstance(ws, Worksheet):
+        return any(area.min_row >= first_data_row for area in ws.merged_cells.ranges)
+    # ReadOnlyWorksheet omits merge metadata. Scan just its XML, discarding cell data.
+    merge_tag = f"{{{SHEET_MAIN_NS}}}mergeCell"
+    with ws._get_source() as source:
+        for _, element in iterparse(source):
+            if element.tag == merge_tag:
+                _, start_row, _, _ = range_boundaries(element.attrib["ref"])
+                if start_row >= first_data_row:
+                    return True
+            element.clear()
+    return False
+
+
 def inspect_table(
     input_path: str | Path,
     *,
@@ -275,6 +303,7 @@ def inspect_table(
     preview_rows: int = 5,
     header_row: int = 1,
     header_rows: int = 1,
+    fill_merged_data: bool = False,
 ) -> TableInspectReport:
     """Inspect a table, one worksheet or one vector layer without writing files.
 
@@ -290,6 +319,7 @@ def inspect_table(
     if not 0 <= preview_rows <= 50:
         raise ValueError("preview_rows must be between 0 and 50")
     report = TableInspectReport(input_path=str(path), file_format=fmt)
+    warn_unused_merge_flag(fill_merged_data, report.warnings, path)
     if fmt in {"csv", "dat", "shp"}:
         if fmt == "shp":
             for ext in (".dbf", ".shx"):
@@ -316,18 +346,31 @@ def inspect_table(
             rows = (row for row in reader if any(map(text, row)))
         _summarize(report, header, rows, preview_rows)
     elif fmt == "xlsx":
-        book = openpyxl.load_workbook(path, read_only=default_header, data_only=True)
+        stream = default_header and not fill_merged_data
+        book = openpyxl.load_workbook(path, read_only=stream, data_only=True)
         try:
             report.sheet_names = book.sheetnames
             report.active_sheet = _worksheet(book, sheet_name)
             ws = book[report.active_sheet]
-            if default_header:
+            if not fill_merged_data and _has_data_merges(ws, header_row + header_rows):
+                report.warnings.append(
+                    "Detected merged cells in XLSX data rows; re-run with "
+                    "fill_merged_data=true to propagate merged anchor values."
+                )
+            if stream:
                 values = ws.iter_rows(values_only=True)
                 header = next(values, ())
-                _summarize(report, header, _check_banner(report, header, values), preview_rows)
             else:
-                table = _merged_table(ws, header_row, header_rows)
-                _summarize(report, table.header, table.rows, preview_rows)
+                table = _merged_table(
+                    ws,
+                    header_row,
+                    header_rows,
+                    fill_merged_data=fill_merged_data,
+                    warnings=report.warnings,
+                )
+                header, values = table.header, iter(table.rows)
+            rows = _check_banner(report, header, values) if default_header else values
+            _summarize(report, header, rows, preview_rows)
         finally:
             book.close()
     elif fmt == "dat":

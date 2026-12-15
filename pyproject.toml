@@ -1,6 +1,6 @@
 [project]
 name = "cn-geo-bridge"
-version = "0.6.0"
+version = "1.0.0"
 description = "Local MCP server and CLI for Chinese survey point and borehole strata QC, coordinate cleaning, CASS conversion, encoding repair, table inspection and safe reprojection."
 readme = "README.md"
 license = "MIT"
@@ -8,7 +8,7 @@ requires-python = ">=3.11"
 authors = [{ name = "yukixiao58-collab" }]
 keywords = ["mcp", "fastmcp", "gis", "geology", "surveying", "cgcs2000", "cass", "geopandas"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",

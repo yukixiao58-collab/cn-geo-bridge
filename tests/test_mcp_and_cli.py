@@ -552,6 +552,8 @@ def test_v050_cli_and_mcp_tools(tmp_path: Path, capsys) -> None:
             [
                 "geotech-check",
                 str(DATA / "geotech_lab_sample.csv"),
+                "--ratio-unit",
+                "percent",
                 "--bh-id-col",
                 "bh_id",
                 "--top-depth-col",
@@ -629,6 +631,7 @@ def test_v050_cli_and_mcp_tools(tmp_path: Path, capsys) -> None:
                     "geotech_lab_check",
                     {
                         "input_path": str(DATA / "geotech_lab_sample.csv"),
+                        "ratio_unit": "percent",
                         "moisture_col": "w_pct",
                         "liquid_limit_col": "wl_pct",
                         "plastic_limit_col": "wp_pct",
@@ -643,4 +646,42 @@ def test_v050_cli_and_mcp_tools(tmp_path: Path, capsys) -> None:
             assert len(g_res["issues"]) == 2
             assert g_res["omitted_issues"] > 0
 
+            # v1.0.0: reject non-default header_row & header_rows on raw/coords modes via MCP
+            for field in ("header_row", "header_rows"):
+                for tool_name, payload in (
+                    ("clean_dirty_coords", {"raw": DMS, field: 2}),
+                    ("crs_preflight_check", {"coords": [[104, 30]], field: 2}),
+                    (
+                        "reproject_coords",
+                        {
+                            "coords": [[35500000, 0]],
+                            "source_crs": "EPSG:4523",
+                            "target_crs": "EPSG:4490",
+                            "crs_justification": "test",
+                            field: 2,
+                        },
+                    ),
+                ):
+                    assert (
+                        await client.call_tool(tool_name, payload, raise_on_error=False)
+                    ).is_error
+
+            # v1.0.0: geotech_lab_check accepts sample_id_col=None via MCP
+            g_no_id = (
+                await client.call_tool(
+                    "geotech_lab_check",
+                    {
+                        "input_path": str(DATA / "geotech_lab_sample.csv"),
+                        "ratio_unit": "percent",
+                        "sample_id_col": None,
+                        "bh_id_col": "bh_id",
+                        "moisture_col": "w_pct",
+                    },
+                )
+            ).structured_content
+            assert g_no_id["total_records"] == 6
+            assert g_no_id["issue_counts"]["negative_moisture"] == 1
+
     asyncio.run(check_mcp())
+    for flag in ("--header-row", "--header-rows"):
+        assert cli.main(["clean-coords", "--raw", DMS, flag, "2"]) == 1

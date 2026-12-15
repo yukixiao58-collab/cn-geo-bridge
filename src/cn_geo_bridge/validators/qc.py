@@ -18,6 +18,7 @@ from ..parsers._qc import (
     read_text,
     text,
     validate_header_args,
+    warn_unused_merge_flag,
     write_flags,
 )
 from ..parsers.inspect import _layer_names, _read_gpkg
@@ -89,6 +90,7 @@ def survey_point_qc(
     sheet_name: str | int = 0,
     header_row: int = 1,
     header_rows: int = 1,
+    fill_merged_data: bool = False,
     layer: str | None = None,
     source_encoding: str | None = None,
     coord_tolerance: float = 1e-6,
@@ -116,6 +118,7 @@ def survey_point_qc(
         if low is not None and high is not None and low > high:
             raise ValueError(f"min_{axis} must be <= max_{axis}")
     findings = Findings()
+    warn_unused_merge_flag(fill_merged_data, findings.warnings, path)
     fmt = path.suffix.lower()[1:]
     malformed: set[int] = set()
     coords = None
@@ -132,6 +135,7 @@ def survey_point_qc(
             findings.warnings,
             header_row=header_row,
             header_rows=header_rows,
+            fill_merged_data=fill_merged_data,
         )
         x_col, y_col = _coordinate_columns(table.header, x_col, y_col, fmt.upper())
     else:

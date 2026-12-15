@@ -297,7 +297,7 @@ class GeotechLabQcReport(_QcReport):
     input_path: str
     collar_path: str | None = None
     file_format: Literal["csv", "xlsx"]
-    ratio_unit: Literal["percent", "fraction"]
+    ratio_unit: Literal["percent", "fraction"] | None = None
     total_records: int
     valid_records: int
     checked_parameters: list[str]

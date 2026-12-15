@@ -3,6 +3,30 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [1.0.0] - 2026-12-16
+
+First stable release (`Production/Stable`) freezing the 11-tool CLI/MCP API and
+JSON output schemas across all four domain profiles (`core`: 6, `gis`: 8,
+`hydrogeo`: 9, `all`: 11).
+
+- Align `header_row` / `header_rows` (1–5) across all remaining tabular tools:
+  `clean_dirty_coords` / `clean-coords`, `crs_preflight_check` / `crs-check`
+  and `reproject_coords` / `reproject`, rejecting non-default header options on
+  non-tabular inputs (`--raw`, `coords` pairs, `.dat`, `.gpkg`, `.shp`).
+- Add opt-in `fill_merged_data` (`--fill-merged-data`) across `inspect_table`
+  and all five QC tools to propagate explicit Excel `merged_cells` anchor values
+  starting below the header band into spanned data rows while keeping genuinely
+  unmerged blanks empty, warning on header/data boundary merges and non-XLSX
+  usage; add streaming XML merge detection warnings to `inspect_table` and a
+  committed synthetic fixture (`sample_data/merged_borehole_strata.xlsx`).
+- Enforce explicit `ratio_unit` (`percent` or `fraction`) in `geotech_lab_check`
+  whenever moisture, Atterberg limit or saturation columns are mapped, and allow
+  `sample_id_col=None` (CLI `--no-sample-id`, mutually exclusive with
+  `--sample-id-col`) for borehole sample tables without a dedicated sample ID.
+- Complete multi-dataset open-data backtesting (`openwashdata`, `Loop3D/dh2loop`,
+  `plosi/pumping-test`, `Ariastiadi/SoilBoring`) and promote package classifier
+  to `Development Status :: 5 - Production/Stable`.
+
 ## [0.6.0] - 2026-12-15
 
 - Add multi-row and merged-cell header support (`header_row`, `header_rows` 1–5)
@@ -115,6 +139,7 @@ All notable changes to `cn-geo-bridge` are documented in this file.
   - FastMCP stdio server (`cn-geo-bridge-mcp`) and `argparse` CLI (`cn-geo-bridge`).
   - Desensitized synthetic sample files in `sample_data/`, 191 `pytest` tests (`-W error`), `ruff` linting, GitHub Actions CI (Ubuntu & Windows, Python 3.11 & 3.12), PyPI Trusted Publishing workflow, MIT License, and bilingual Chinese + English documentation (`README.md`, `VALIDATION.md`).
 
+[1.0.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v1.0.0
 [0.6.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.6.0
 [0.5.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.5.0
 [0.4.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.4.0

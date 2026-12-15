@@ -114,9 +114,17 @@ def _worksheet(book: openpyxl.Workbook, sheet_name: str | int) -> str:
     return sheet_name
 
 
-def _merged_table(ws: Worksheet, header_row: int, header_rows: int) -> Table:
+def _merged_table(
+    ws: Worksheet,
+    header_row: int,
+    header_rows: int,
+    *,
+    fill_merged_data: bool = False,
+    warnings: list[str] | None = None,
+) -> Table:
     """Read a header band and keep internal gaps but ignore formatted margins."""
     last_header = header_row + header_rows - 1
+    default_header = (header_row, header_rows) == (1, 1)
     width, last_row = 0, last_header
     # Normal-mode iter_rows creates cells even in empty space. Read the sparse
     # cell map directly so a single distant style cannot fill the entire sheet.
@@ -126,31 +134,67 @@ def _merged_table(ws: Worksheet, header_row: int, header_rows: int) -> Table:
             width = max(width, col)
             last_row = max(last_row, row)
 
+    # Overlay merged values without changing the workbook. Never propagate header
+    # anchors into data rows; only merges originating below last_header fill data.
     merged = {}
+    boundary_merges: list[str] = []
     for area in ws.merged_cells.ranges:
-        if area.max_row < header_row or area.min_row > last_header:
+        if area.min_row <= last_header < area.max_row:
+            boundary_merges.append(str(area))
+            if default_header or area.max_row < header_row:
+                continue
+            start, end = max(header_row, area.min_row), last_header
+        elif area.min_row <= last_header:
+            if default_header or area.max_row < header_row:
+                continue
+            start, end = max(header_row, area.min_row), min(last_header, area.max_row)
+        else:
+            if not fill_merged_data:
+                continue
+            start, end = area.min_row, area.max_row
+        if start > end:
             continue
         anchor = ws.cell(area.min_row, area.min_col).value
-        if not text(anchor):
+        if anchor is None or (end <= last_header and not text(anchor)):
             continue
         width = max(width, area.max_col)
-        for row in range(max(header_row, area.min_row), min(last_header, area.max_row) + 1):
+        last_row = max(last_row, end)
+        for row in range(start, end + 1):
             for col in range(area.min_col, area.max_col + 1):
                 merged[row, col] = anchor
 
+    if boundary_merges and warnings is not None:
+        refs = ", ".join(boundary_merges[:5])
+        warnings.append(
+            f"Merged cells cross header/data boundary ({refs}); header values were "
+            "not propagated into data rows."
+        )
+
     def value(row: int, col: int) -> object:
+        if (row, col) in merged:
+            return merged[row, col]
         cell = cells.get((row, col))
         return cell.value if cell is not None else None
 
     columns = range(1, width + 1)
-    header = _combine_headers(
-        [merged.get((row, col), value(row, col)) for col in columns]
-        for row in range(header_row, last_header + 1)
-    )
+    if default_header:
+        header = ["" if v is None else str(v) for v in (value(1, col) for col in columns)]
+    else:
+        header = _combine_headers(
+            [value(row, col) for col in columns] for row in range(header_row, last_header + 1)
+        )
     rows = [
         tuple(value(row, col) for col in columns) for row in range(last_header + 1, last_row + 1)
     ]
     return Table(header, rows)
+
+
+def warn_unused_merge_flag(
+    fill_merged_data: bool, warnings: list[str], *paths: Path | None
+) -> None:
+    """Warn when fill_merged_data is requested but no participating input is XLSX."""
+    if fill_merged_data and not any(p is not None and p.suffix.lower() == ".xlsx" for p in paths):
+        warnings.append("fill_merged_data applies only to XLSX files and was ignored.")
 
 
 def read_table(
@@ -161,12 +205,14 @@ def read_table(
     *,
     header_row: int = 1,
     header_rows: int = 1,
+    fill_merged_data: bool = False,
 ) -> Table:
     """Read a one-based header band, padding short records and rejecting excess fields.
 
     Defaults preserve literal labels and the streaming Excel reader. Custom
     headers combine up to five rows and exclude blank CSV records. Excel
     retains blank records between populated rows for stable issue indices.
+    Only explicit Excel merges can propagate values into data cells.
     """
     validate_header_args(header_row, header_rows)
     default_header = (header_row, header_rows) == (1, 1)
@@ -176,11 +222,18 @@ def read_table(
         header = _csv_header(reader, header_row, header_rows)
         rows = [tuple(row) for row in reader if row and (default_header or any(map(text, row)))]
     elif suffix == ".xlsx":
-        book = openpyxl.load_workbook(path, read_only=default_header, data_only=True)
+        stream = default_header and not fill_merged_data
+        book = openpyxl.load_workbook(path, read_only=stream, data_only=True)
         try:
             ws = book[_worksheet(book, sheet)]
-            if not default_header:
-                return _merged_table(ws, header_row, header_rows)
+            if not stream:
+                return _merged_table(
+                    ws,
+                    header_row,
+                    header_rows,
+                    fill_merged_data=fill_merged_data,
+                    warnings=warnings,
+                )
             values = ws.iter_rows(values_only=True)
             header = ["" if value is None else str(value) for value in next(values, ())]
             rows = list(values)

@@ -14,6 +14,7 @@ from ..parsers._qc import (
     number,
     read_table,
     text,
+    warn_unused_merge_flag,
     write_flags,
 )
 
@@ -135,8 +136,8 @@ def geotech_lab_check(
     input_path: str | Path,
     output_path: str | Path | None = None,
     *,
-    ratio_unit: RatioUnit = "percent",
-    sample_id_col: str = "sample_id",
+    ratio_unit: RatioUnit | None = None,
+    sample_id_col: str | None = "sample_id",
     bh_id_col: str | None = None,
     top_depth_col: str | None = None,
     bottom_depth_col: str | None = None,
@@ -161,6 +162,7 @@ def geotech_lab_check(
     header_rows: int = 1,
     collar_header_row: int = 1,
     collar_header_rows: int = 1,
+    fill_merged_data: bool = False,
     source_encoding: str | None = None,
     index_tolerance: float = 0.2,
     liquidity_tolerance: float = 0.05,
@@ -180,8 +182,14 @@ def geotech_lab_check(
     and liquidity index (IL) is dimensionless. Non-plastic markers (e.g. NP) are
     recognized and excluded from plasticity formulas.
     """
-    if ratio_unit not in ("percent", "fraction"):
+    if ratio_unit is not None and ratio_unit not in ("percent", "fraction"):
         raise ValueError("ratio_unit must be 'percent' or 'fraction'")
+    ratio_cols = (moisture_col, liquid_limit_col, plastic_limit_col, saturation_col)
+    if any(col is not None for col in ratio_cols) and ratio_unit is None:
+        raise ValueError(
+            "ratio_unit ('percent' or 'fraction') is required when mapping moisture, "
+            "liquid limit, plastic limit or saturation columns"
+        )
     check_tolerance("index_tolerance", index_tolerance)
     check_tolerance("liquidity_tolerance", liquidity_tolerance)
     check_tolerance("saturation_tolerance", saturation_tolerance)
@@ -194,6 +202,9 @@ def geotech_lab_check(
         raise ValueError(
             "Supply either depth_range_col or top_depth_col/bottom_depth_col, not both"
         )
+
+    if sample_id_col == "":
+        sample_id_col = None
 
     measurement_cols = [
         col
@@ -231,6 +242,7 @@ def geotech_lab_check(
     target = export_target(output_path, overwrite, *inputs)
 
     findings = Findings()
+    warn_unused_merge_flag(fill_merged_data, findings.warnings, *inputs)
     table = read_table(
         path,
         sheet_name,
@@ -238,6 +250,7 @@ def geotech_lab_check(
         findings.warnings,
         header_row=header_row,
         header_rows=header_rows,
+        fill_merged_data=fill_merged_data,
     )
     table.validate(sample_id_col, bh_id_col, *measurement_cols)
     if not table.rows:
@@ -252,29 +265,35 @@ def geotech_lab_check(
             findings.warnings,
             header_row=collar_header_row,
             header_rows=collar_header_rows,
+            fill_merged_data=fill_merged_data,
         )
         c_bh = collar_bh_id_col or bh_id_col
         assert c_bh is not None
         c_final = collar_final_depth_col or "final_depth"
         collars = _read_collar_depths(collar_table, c_bh, c_final, findings)
 
-    pct_scale = 1.0 if ratio_unit == "percent" else 100.0
+    pct_scale = 100.0 if ratio_unit == "fraction" else 1.0
     seen_samples: set[str] = set()
 
     for i, row in enumerate(table.records(), 1):
-        sid = text(row[sample_id_col])
-        if not sid:
-            findings.add("geotech", i, "", "missing_sample_id", "Supply a sample ID.", "warning")
-        elif sid in seen_samples:
-            findings.add(
-                "geotech",
-                i,
-                sid,
-                "duplicate_sample_id",
-                f"Duplicate sample ID '{sid}' in {sample_id_col}.",
-            )
+        if sample_id_col is not None:
+            sid = text(row[sample_id_col])
+            if not sid:
+                findings.add(
+                    "geotech", i, "", "missing_sample_id", "Supply a sample ID.", "warning"
+                )
+            elif sid in seen_samples:
+                findings.add(
+                    "geotech",
+                    i,
+                    sid,
+                    "duplicate_sample_id",
+                    f"Duplicate sample ID '{sid}' in {sample_id_col}.",
+                )
+            else:
+                seen_samples.add(sid)
         else:
-            seen_samples.add(sid)
+            sid = text(row[bh_id_col]) if bh_id_col is not None else ""
 
         # 1. Sample depth & borehole collar consistency.
         if depth_range_col is not None:

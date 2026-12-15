@@ -121,12 +121,13 @@ def test_geotech_validation_guards(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="ratio_unit"):
         geotech_lab_check(src, ratio_unit="ppm", moisture_col="w_pct")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="bh_id_col"):
-        geotech_lab_check(src, moisture_col="w_pct", collar_path=collar)
+        geotech_lab_check(src, ratio_unit="percent", moisture_col="w_pct", collar_path=collar)
     # Must protect BOTH input_path and collar_path from overwrite.
     with pytest.raises(ValueError, match="different files"):
         geotech_lab_check(
             src,
             collar,
+            ratio_unit="percent",
             bh_id_col="bh_id",
             moisture_col="w_pct",
             collar_path=collar,
@@ -145,6 +146,7 @@ def test_geotech_duplicates_orphans_and_bad_numbers(tmp_path: Path) -> None:
     )
     report = geotech_lab_check(
         src,
+        ratio_unit="percent",
         bh_id_col="bh_id",
         top_depth_col="top",
         moisture_col="w",
@@ -208,6 +210,7 @@ def test_geotech_depth_range_and_unit_weight(tmp_path: Path) -> None:
     )
     rep = geotech_lab_check(
         sentinels,
+        ratio_unit="percent",
         depth_range_col="depth",
         moisture_col="w",
         liquid_limit_col="wl",
@@ -237,6 +240,7 @@ def test_lizheng_merged_header_geotech_xlsx_end_to_end(tmp_path: Path) -> None:
     report = geotech_lab_check(
         xlsx,
         out,
+        ratio_unit="percent",
         header_row=3,
         header_rows=2,
         sample_id_col="试样编号",
@@ -260,3 +264,77 @@ def test_lizheng_merged_header_geotech_xlsx_end_to_end(tmp_path: Path) -> None:
     assert report.issue_counts["unit_weight_density_mismatch"] == 1  # SY-03: 15.0 vs 1.9*9.81
     assert report.issue_counts["sample_exceeds_final_depth"] == 1  # SY-04: 11.4 > BH01 10.0m
     assert out.exists()
+
+
+def test_geotech_optional_sample_id_none_and_cli(tmp_path: Path, capsys) -> None:
+    from cn_geo_bridge import cli
+
+    src = tmp_path / "no_sample_id.csv"
+    src.write_text(
+        "BoreholeID,DepthFrom_m,DepthTo_m,LL,PL,PI\n"
+        "BH01,1.5,3.0,43.4,15.9,27.5\n"
+        "BH01,3.0,4.5,32.6,32.7,-0.1\n",
+        encoding="utf-8",
+    )
+    rep = geotech_lab_check(
+        src,
+        ratio_unit="percent",
+        sample_id_col=None,
+        bh_id_col="BoreholeID",
+        top_depth_col="DepthFrom_m",
+        bottom_depth_col="DepthTo_m",
+        liquid_limit_col="LL",
+        plastic_limit_col="PL",
+        plasticity_index_col="PI",
+    )
+    assert rep.total_records == 2
+    assert rep.valid_records == 1
+    assert rep.issue_counts["plastic_limit_ge_liquid_limit"] == 1
+    assert rep.issue_counts["non_positive_plasticity_index"] == 1
+    assert rep.issues[0].record_id == "BH01"
+
+    assert (
+        cli.main(
+            [
+                "geotech-check",
+                str(src),
+                "--ratio-unit",
+                "percent",
+                "--no-sample-id",
+                "--bh-id-col",
+                "BoreholeID",
+                "--top-depth-col",
+                "DepthFrom_m",
+                "--bottom-depth-col",
+                "DepthTo_m",
+                "--liquid-limit-col",
+                "LL",
+                "--plastic-limit-col",
+                "PL",
+                "--plasticity-index-col",
+                "PI",
+            ]
+        )
+        == 0
+    )
+    assert '"valid_records": 1' in capsys.readouterr().out
+
+    # Conflicting --sample-id-col and --no-sample-id must fail in BOTH orders, even for "sample_id".
+    for bad_args in (
+        ["--no-sample-id", "--sample-id-col", "BoreholeID"],
+        ["--sample-id-col", "sample_id", "--no-sample-id"],
+        ["--no-sample-id", "--sample-id-col", "sample_id"],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["geotech-check", str(src), *bad_args])
+        assert exc.value.code == 2
+
+    # Mapping ratio columns without explicit ratio_unit must raise (never silently assume percent).
+    sr_csv = tmp_path / "sr.csv"
+    sr_csv.write_text("sr\n1.2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="ratio_unit.*required"):
+        geotech_lab_check(sr_csv, sample_id_col=None, saturation_col="sr")
+    frac_rep = geotech_lab_check(
+        sr_csv, ratio_unit="fraction", sample_id_col=None, saturation_col="sr"
+    )
+    assert frac_rep.issue_counts["saturation_out_of_bounds"] == 1

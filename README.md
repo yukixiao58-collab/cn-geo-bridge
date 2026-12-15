@@ -48,7 +48,7 @@ uv run cn-geo-bridge coord-compare sample_data/coord_compare_base.csv sample_dat
 uv run cn-geo-bridge borehole-check sample_data/lizheng_strata_sample.csv --bh-id-col 勘探点编号 --top-depth-col "层顶深度(m)" --bottom-depth-col "层底深度(m)" --thickness-col "层厚(m)" --lithology-col 岩土名称
 uv run cn-geo-bridge borehole-check sample_data/borehole_strata_sample.csv --collar-path sample_data/borehole_collar_sample.csv --lithology-col lithology --top-elev-col top_elev --bottom-elev-col bottom_elev
 uv run cn-geo-bridge pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
-uv run cn-geo-bridge geotech-check sample_data/lizheng_geotech_sample.xlsx --header-row 3 --header-rows 2 --sample-id-col 试样编号 --bh-id-col 勘探点号 --depth-range-col "取土深度 (m)" --wet-density-col "天然密度 (g/cm3)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)" --liquid-limit-col "液限 (%)" --plastic-limit-col "塑限 (%)" --void-ratio-col 孔隙比 --saturation-col "饱和度 (%)" --specific-gravity-col 比重 --collar sample_data/borehole_collar_sample.csv --collar-bh-id-col bh_id
+uv run cn-geo-bridge geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --bh-id-col 勘探点号 --depth-range-col "取土深度 (m)" --wet-density-col "天然密度 (g/cm3)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)" --liquid-limit-col "液限 (%)" --plastic-limit-col "塑限 (%)" --void-ratio-col 孔隙比 --saturation-col "饱和度 (%)" --specific-gravity-col 比重 --collar sample_data/borehole_collar_sample.csv --collar-bh-id-col bh_id
 uv run cn-geo-bridge reproject sample_data/survey_axes.csv output/degrees.csv --x-col Y --y-col X --source-crs EPSG:4523 --target-crs EPSG:4490 --justification "Synthetic sample uses CGCS2000 3-degree zone 35"
 ```
 
@@ -108,7 +108,7 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["cn-geo-bridge@0.6.0", "mcp", "--profile", "all"]
+      "args": ["cn-geo-bridge@1.0.0", "mcp", "--profile", "all"]
     }
   }
 }
@@ -117,10 +117,10 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
 也可以在命令行直接零安装体验 / Try the CLI directly. Replace the sample path with a local table if running outside the checkout.
 
 ```sh
-uvx cn-geo-bridge@0.6.0 inspect-table sample_data/lizheng_geotech_sample.xlsx
-uvx cn-geo-bridge@0.6.0 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
-uvx cn-geo-bridge@0.6.0 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
-uvx cn-geo-bridge@0.6.0 geotech-check sample_data/lizheng_geotech_sample.xlsx --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
+uvx cn-geo-bridge@1.0.0 inspect-table sample_data/lizheng_geotech_sample.xlsx
+uvx cn-geo-bridge@1.0.0 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
+uvx cn-geo-bridge@1.0.0 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
+uvx cn-geo-bridge@1.0.0 geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
 uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 ```
 
@@ -168,8 +168,8 @@ MCP 参数示例 / Example arguments for `reproject_coords` using pairs (up to 5
 }
 ```
 
-十一个工具都提供安全提示和结构化输出模式。表格检查和坐标预检只读，五个质检工具默认只读（提供输出路径时另存新文件）。仅坐标清洗可选调用模型。<br>
-All eleven tools publish MCP safety annotations and typed JSON output schemas. Inspection and preflight are read-only. All five QC tools are read-only when `output_path` is omitted and support optional flagged local exports (with optional XLSX cell highlighting). Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
+十一个工具都提供安全提示和结构化输出模式。表格检查和坐标预检只读，五个质检工具默认只读（提供输出路径时另存新文件）。单表命令支持 `--header-row` / `--header-rows`（1–5），双表命令提供带前缀的表头参数（`--strata-header-row`、`--collar-header-row`、`--baseline-header-row`、`--new-header-row`）。探查与质检工具还支持 `--fill-merged-data` 展开 Excel 数据区纵向合并单元格（绝不把表头值传播到数据行，未合并空单元格仍保留为空）。仅坐标清洗可选调用模型。<br>
+All eleven tools publish MCP safety annotations and typed JSON output schemas. Inspection and preflight are read-only. All five QC tools are read-only when `output_path` is omitted and support optional flagged local exports (with optional XLSX cell highlighting). Single-table commands support `--header-row` / `--header-rows` (1–5), while dual-table commands (`borehole-check`, `coord-compare`, and `geotech-check --collar`) expose prefixed header options (`--strata-header-row`, `--collar-header-row`, `--baseline-header-row`, `--new-header-row`). Inspection and QC tools also support opt-in `fill_merged_data` to propagate explicit Excel merged data cells (never propagating merges that cross the header boundary, and keeping unmerged blanks empty). `geotech_lab_check` requires explicit `ratio_unit` (`percent` or `fraction`) whenever moisture, Atterberg limit or saturation columns are mapped. Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
 
 ## 可选本地转写 / Optional local transcription
 

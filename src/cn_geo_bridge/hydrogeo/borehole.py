@@ -14,6 +14,7 @@ from ..parsers._qc import (
     number,
     read_table,
     text,
+    warn_unused_merge_flag,
     write_flags,
 )
 
@@ -216,6 +217,7 @@ def borehole_strata_check(
     strata_header_rows: int = 1,
     collar_header_row: int = 1,
     collar_header_rows: int = 1,
+    fill_merged_data: bool = False,
     depth_tolerance: float = 1e-4,
     elev_tolerance: float = 0.01,
     highlight: bool = False,
@@ -229,6 +231,7 @@ def borehole_strata_check(
     check_tolerance("depth_tolerance", depth_tolerance)
     check_tolerance("elev_tolerance", elev_tolerance)
     findings = Findings()
+    warn_unused_merge_flag(fill_merged_data, findings.warnings, *inputs)
     strata = read_table(
         path,
         strata_sheet_name,
@@ -236,6 +239,7 @@ def borehole_strata_check(
         findings.warnings,
         header_row=strata_header_row,
         header_rows=strata_header_rows,
+        fill_merged_data=fill_merged_data,
     )
     strata.validate(
         bh_id_col,
@@ -259,6 +263,7 @@ def borehole_strata_check(
             findings.warnings,
             header_row=collar_header_row,
             header_rows=collar_header_rows,
+            fill_merged_data=fill_merged_data,
         )
         collar_count = len(table.rows)
         elevation = collar_table_elev_col or collar_elev_col

@@ -130,9 +130,13 @@ def clean_coordinates(
     llm_config: LLMConfig | None = None,
     *,
     row_limit: int | None = None,
+    header_row: int = 1,
+    header_rows: int = 1,
 ) -> CoordParseResult | CsvCleanReport:
     """Shared CLI and MCP dispatch for one coordinate or one table."""
     if raw is not None and input_path is None and output_path is None:
+        if (header_row, header_rows) != (1, 1):
+            raise ValueError("header_row and header_rows apply only to CSV or XLSX files")
         return clean_dirty_coords_with_fallback(
             raw,
             use_llm_fallback=use_llm_fallback,
@@ -151,6 +155,8 @@ def clean_coordinates(
         overwrite=overwrite,
         normalize=normalize if use_llm_fallback else None,
         row_limit=row_limit,
+        header_row=header_row,
+        header_rows=header_rows,
     )
     suffix = Path(input_path).suffix.lower()
     if suffix == ".xlsx":

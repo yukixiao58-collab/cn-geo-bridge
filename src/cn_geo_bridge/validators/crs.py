@@ -4,7 +4,7 @@ import csv
 import math
 import re
 from collections.abc import Sequence
-from contextlib import closing
+from contextlib import ExitStack, closing
 from functools import lru_cache
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -15,8 +15,8 @@ from pyproj import CRS, Transformer
 from pyproj.exceptions import CRSError
 
 from ..models import CrsPreflightReport
+from ..parsers._qc import _csv_header, _merged_table, _worksheet, validate_header_args
 from ..parsers.cass import read_cass_dat
-from ..parsers.inspect import _worksheet
 
 _WEB_MAPS = (
     "gcj",
@@ -254,7 +254,7 @@ def _coordinate_columns(
 
 
 def _csv_table(
-    path: Path, x_col: str, y_col: str
+    path: Path, x_col: str, y_col: str, header_row: int = 1, header_rows: int = 1
 ) -> tuple[list[str], list[list[str]], list[tuple[float, float]]]:
     """Parse by position to retain all attributes, including repeated non-axis names."""
     data = path.read_bytes()
@@ -263,7 +263,7 @@ def _csv_table(
     except UnicodeDecodeError:
         text = data.decode("gb18030")
     reader = csv.reader(StringIO(text, newline=""), strict=True)
-    header = next(reader, [])
+    header = _csv_header(reader, header_row, header_rows)
     x_col, y_col = _coordinate_columns(header, x_col, y_col, "CSV")
     x_index, y_index = header.index(x_col), header.index(y_col)
     rows, coords = [], []
@@ -278,19 +278,30 @@ def _csv_table(
     return header, rows, coords
 
 
-def _xlsx_coords(
-    path: Path | BytesIO, x_col: str, y_col: str, sheet_name: str | int
-) -> list[tuple[float, float]]:
-    """Read finite pairs from one sheet, including cached formula results only."""
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+def _xlsx_table(
+    path: Path | BytesIO,
+    x_col: str,
+    y_col: str,
+    sheet_name: str | int,
+    header_row: int = 1,
+    header_rows: int = 1,
+) -> tuple[Sequence[object], list[tuple[float, float]]]:
+    """Read the mapped header and finite pairs, including cached formula results only."""
+    default_header = (header_row, header_rows) == (1, 1)
+    wb = openpyxl.load_workbook(path, read_only=default_header, data_only=True)
     try:
         sheet = wb[_worksheet(wb, sheet_name)]
         coords = []
-        with closing(sheet.iter_rows(values_only=True)) as rows:
-            header = next(rows, ())
+        with ExitStack() as stack:
+            if default_header:
+                rows = stack.enter_context(closing(sheet.iter_rows(values_only=True)))
+                header = next(rows, ())
+            else:
+                table = _merged_table(sheet, header_row, header_rows)
+                header, rows = table.header, table.rows
             x_col, y_col = _coordinate_columns(header, x_col, y_col, "XLSX")
             x_index, y_index = header.index(x_col), header.index(y_col)
-            for number, row in enumerate(rows, start=2):
+            for number, row in enumerate(rows, start=header_row + header_rows):
                 try:
                     x, y = row[x_index], row[y_index]
                     if isinstance(x, bool) or isinstance(y, bool):
@@ -304,7 +315,7 @@ def _xlsx_coords(
                         f"expected finite numbers in {x_col}, {y_col}"
                     ) from exc
                 coords.append(pair)
-        return coords
+        return header, coords
     finally:
         wb.close()
 
@@ -348,15 +359,18 @@ def crs_preflight_check_file(
     target_crs: str | None = None,
     crs_justification: str | None = None,
     source_hint: str | None = None,
+    header_row: int = 1,
+    header_rows: int = 1,
 ) -> CrsPreflightReport:
     """Inspect a survey table or one representative point per nonempty geometry."""
     path = Path(input_path)
     layer_crs = None
     suffix = path.suffix.lower()
+    validate_header_args(header_row, header_rows, suffix=suffix)
     if suffix == ".csv":
-        _, _, coords = _csv_table(path, x_col, y_col)
+        _, _, coords = _csv_table(path, x_col, y_col, header_row, header_rows)
     elif suffix == ".xlsx":
-        coords = _xlsx_coords(path, x_col, y_col, sheet_name)
+        _, coords = _xlsx_table(path, x_col, y_col, sheet_name, header_row, header_rows)
     elif suffix == ".dat":
         points, errors = read_cass_dat(path)
         if errors:

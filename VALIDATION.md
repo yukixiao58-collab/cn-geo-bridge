@@ -452,3 +452,52 @@ and `uv run --locked pytest -W error -q`.
   field CSV (203 boreholes), confirming clean inspection and flagging 19 real
   `same_coord_different_id` proximity warnings on 2-decimal GPS records. This
   real dataset directly motivated handling `NA`/`/`/`-` missing-value markers.
+
+## 1.0.0 stable release verification & multi-dataset open-data backtest
+
+Run `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`
+and `uv run --locked pytest -W error -q`.
+
+### Core header alignment & explicit Excel merged-data propagation
+
+- `tests/test_v100_prereqs.py` and `tests/test_mcp_and_cli.py` verify:
+  - `header_row` / `header_rows` (1–5) across `clean_coords_csv`,
+    `clean_coords_excel`, `clean_coordinates`, `crs_preflight_check_file` and
+    `reproject_coords_file`, plus rejection of non-default `header_row` and
+    `header_rows` on `--raw`, MCP `raw`/`coords` pairs (note: CLI `crs-check`
+    and `reproject` are file-only), `.dat`, `.gpkg` and `.shp`.
+  - Opt-in `fill_merged_data=True` across `inspect_table` and all five QC tools
+    (including the committed synthetic fixture `sample_data/merged_borehole_strata.xlsx`):
+    only explicit Excel `merged_cells` ranges starting below the header band
+    propagate anchor values into spanned data rows; merges crossing the
+    header/data boundary emit a warning and never fabricate data values;
+    genuinely unmerged blank cells remain missing; passing `fill_merged_data=True`
+    when no input is `.xlsx` emits a clear warning.
+  - Streaming XML `mergeCell` detection in `inspect_table` warning users when
+    data-row merges exist while `fill_merged_data=False`.
+- `tests/test_geotech_lab.py` additionally verifies:
+  - Explicit `ratio_unit` (`percent` or `fraction`) enforcement whenever
+    moisture, liquid limit, plastic limit or saturation columns are mapped
+    (preventing silent misinterpretation of fraction values such as `Sr = 1.2`).
+  - `sample_id_col=None` and CLI `--no-sample-id` (mutually exclusive with
+    `--sample-id-col`) for borehole sample tables without a dedicated sample ID.
+
+### Real public open-dataset backtest (ephemeral local runs, not committed)
+
+All four datasets below were downloaded to a temporary directory, tested via
+the CLI, and removed after verification:
+
+| Public Dataset | Size | Tools Run | Real-World Findings & Outcome |
+| --- | --- | --- | --- |
+| `openwashdata/boreholeforensicspumpingtest` | 203 boreholes | `inspect-table`, `survey-qc` | Clean inspection; flagged 19 `same_coord_different_id` warnings; motivated `NA`/`/`/`-` missing markers |
+| `Loop3D/dh2loop` (`DB_Collar_Export.csv` + `DB_Lithology_Export.csv`) | 132 collars / 4,349 strata rows | `inspect-table`, `survey-qc`, `borehole-check` | `<1s`; flagged 411 multi-lithology overlaps, 146 gaps, 27 orphan IDs, 31 nonzero starts, 25 incomplete depths, 18 unsorted rows, and 17 near-coincident collars |
+| `plosi/pumping-test` (`constant_rate.csv` + `recovery.csv`, UTF-8 BOM) | 79 + 123 rows | `inspect-table`, `pumping-check` | 0 false positives (`79/79` and `123/123` valid); computed `max_drawdown` 20.91 m and 5.81 m |
+| `Ariastiadi/SoilBoring` (`soil_boring_boreholes.csv` + `soil_boring_samples.csv`) | 3 collars / 51 samples | `inspect-table`, `borehole-check`, `geotech-check` | `borehole-check` 0 errors; exposed missing-`sample_id` ergonomics -> fixed with `--no-sample-id` / `sample_id_col=None`; re-test caught real row-10 error (`PL 32.7% >= LL 32.6%`, `PI = -0.1`) with 50/51 valid |
+
+### Stable API contract (v1.0.0)
+
+- Eleven deterministic tools across four MCP profiles (`core`: 6, `gis`: 8,
+  `hydrogeo`: 9, `all`: 11), all publishing `ToolAnnotations` and concrete
+  Pydantic `output_schema` definitions.
+- All original inputs remain strictly read-only; all file writes stage
+  atomically to separate destinations (`overwrite=False` by default).

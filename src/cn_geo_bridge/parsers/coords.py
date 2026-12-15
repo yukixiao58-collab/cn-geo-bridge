@@ -12,6 +12,7 @@ import openpyxl
 
 from ..models import CoordParseResult, CsvCleanReport, CsvCleanRow
 from ._output import check_target, staged_output
+from ._qc import _csv_header, _merged_table, text, validate_header_args
 
 _LABELS = {"东经": "E", "西经": "W", "北纬": "N", "南纬": "S"}
 _SYMBOLS = str.maketrans(
@@ -149,41 +150,40 @@ def clean_coords_csv(
     overwrite: bool = False,
     normalize: Normalizer | None = None,
     row_limit: int | None = None,
+    header_row: int = 1,
+    header_rows: int = 1,
 ) -> CsvCleanReport:
     """Append converted coordinates and diagnostics to a separate UTF-8 CSV."""
+    validate_header_args(header_row, header_rows)
     source, target = Path(input_path), Path(output_path)
     check_target(target, overwrite, source)
 
     rows: list[CsvCleanRow] = []
     total = failed = 0
+    default_header = (header_row, header_rows) == (1, 1)
     with source.open("r", encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream, strict=True)
-        header = reader.fieldnames or []
+        reader = csv.reader(stream, strict=True)
+        header = _csv_header(reader, header_row, header_rows)
         _check_header(header, lon_col, lat_col)
 
         with (
             staged_output(target, overwrite) as staged,
             staged.open("w", encoding="utf-8", newline="") as out,
         ):
-            writer = csv.DictWriter(out, fieldnames=[*header, *_OUTPUT_COLUMNS])
-            writer.writeheader()
-            for index, record in enumerate(reader, start=1):
-                if None in record or None in record.values():
+            writer = csv.writer(out)
+            writer.writerow([*header, *_OUTPUT_COLUMNS])
+            for fields in reader:
+                if not fields or (not default_header and not any(map(text, fields))):
+                    continue
+                if len(fields) != len(header):
                     raise ValueError(f"Wrong field count at CSV line {reader.line_num}")
-                row = _clean_row(index, record, lon_col, lat_col, id_col, normalize)
+                record = dict(zip(header, fields, strict=True))
                 total += 1
+                row = _clean_row(total, record, lon_col, lat_col, id_col, normalize)
                 failed += row.status == "error"
-                if row_limit is None or index <= row_limit:
+                if row_limit is None or total <= row_limit:
                     rows.append(row)
-                writer.writerow(
-                    {
-                        **record,
-                        "lon_dd": row.lon_dd,
-                        "lat_dd": row.lat_dd,
-                        "parse_status": row.status,
-                        "parse_error": row.error,
-                    }
-                )
+                writer.writerow([*fields, row.lon_dd, row.lat_dd, row.status, row.error])
 
     return CsvCleanReport(
         input_path=str(source),
@@ -217,14 +217,18 @@ def clean_coords_excel(
     overwrite: bool = False,
     normalize: Normalizer | None = None,
     row_limit: int | None = None,
+    header_row: int = 1,
+    header_rows: int = 1,
 ) -> CsvCleanReport:
-    """Clean one worksheet selected by name or zero-based index."""
+    """Export one values-only sheet with a single header, omitting any banner."""
+    validate_header_args(header_row, header_rows)
     source, target = Path(input_path), Path(output_path)
     dst = target.suffix.lower()
     if source.suffix.lower() != ".xlsx" or dst not in {".xlsx", ".csv"}:
         raise ValueError("Expected .xlsx input and .xlsx or .csv output")
     check_target(target, overwrite, source)
-    book = openpyxl.load_workbook(source, read_only=True, data_only=True)
+    default_header = (header_row, header_rows) == (1, 1)
+    book = openpyxl.load_workbook(source, read_only=default_header, data_only=True)
     try:
         if isinstance(sheet_name, int):
             if not 0 <= sheet_name < len(book.worksheets):
@@ -235,11 +239,15 @@ def clean_coords_excel(
                 raise ValueError(f"Unknown worksheet: {sheet_name}")
             sheet = book[sheet_name]
         title = sheet.title
-        values = list(sheet.iter_rows(values_only=True))
+        if default_header:
+            values = list(sheet.iter_rows(values_only=True))
+            header = [_cell_text(cell) for cell in values.pop(0)] if values else []
+        else:
+            table = _merged_table(sheet, header_row, header_rows)
+            header, values = table.header, table.rows
     finally:
         book.close()
 
-    header = [_cell_text(cell) for cell in values.pop(0)] if values else []
     _check_header(header, lon_col, lat_col)
     rows: list[CsvCleanRow] = []
     output: list[list[object]] = [[*header, *_OUTPUT_COLUMNS]]

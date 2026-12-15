@@ -19,6 +19,7 @@ from ..parsers._qc import (
     read_table,
     text,
     validate_header_args,
+    warn_unused_merge_flag,
     write_flags,
 )
 from .crs import _coordinate_columns
@@ -49,6 +50,7 @@ def _read_points(
     encoding: str | None,
     header_row: int,
     header_rows: int,
+    fill_merged_data: bool,
 ) -> tuple[list[_Point], CRS | None]:
     """Read all source rows, including rows that cannot participate in a match."""
     suffix = path.suffix.lower()
@@ -67,6 +69,7 @@ def _read_points(
             findings.warnings,
             header_row=header_row,
             header_rows=header_rows,
+            fill_merged_data=fill_merged_data,
         )
         x_col, y_col = _coordinate_columns(table.header, x_col, y_col, suffix[1:].upper())
     else:
@@ -213,6 +216,7 @@ def coord_compare(
     baseline_header_rows: int = 1,
     new_header_row: int = 1,
     new_header_rows: int = 1,
+    fill_merged_data: bool = False,
     baseline_layer: str | None = None,
     new_layer: str | None = None,
     source_encoding: str | None = None,
@@ -245,6 +249,7 @@ def coord_compare(
         raise ValueError("Set z_col for the baseline when supplying new_z_col")
 
     findings = Findings()
+    warn_unused_merge_flag(fill_merged_data, findings.warnings, base_path, new_path)
     baseline, base_crs = _read_points(
         base_path,
         "baseline",
@@ -258,6 +263,7 @@ def coord_compare(
         source_encoding,
         baseline_header_row,
         baseline_header_rows,
+        fill_merged_data,
     )
     new, new_crs = _read_points(
         new_path,
@@ -272,6 +278,7 @@ def coord_compare(
         source_encoding,
         new_header_row,
         new_header_rows,
+        fill_merged_data,
     )
     _check_units(base_crs, new_crs, chain(baseline, new), findings.warnings)
     duplicates = _duplicates(baseline, "baseline", findings) | _duplicates(new, "new", findings)

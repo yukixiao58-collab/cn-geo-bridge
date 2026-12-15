@@ -196,11 +196,23 @@ def _parser() -> argparse.ArgumentParser:
     geotech.add_argument("input_path", help="CSV or XLSX geotechnical lab table")
     geotech.add_argument(
         "--ratio-unit",
-        default="percent",
+        default=None,
         choices=("percent", "fraction"),
-        help="Unit for w, wL, wP and Sr (default percent)",
+        help="Required when mapping w, wL, wP or Sr: percent or fraction",
     )
-    geotech.add_argument("--sample-id-col", default="sample_id")
+    sample_id = geotech.add_mutually_exclusive_group()
+    sample_id.add_argument(
+        "--sample-id-col",
+        default=argparse.SUPPRESS,
+        help="Sample ID column (default sample_id; use --no-sample-id to omit)",
+    )
+    sample_id.add_argument(
+        "--no-sample-id",
+        dest="sample_id_col",
+        action="store_const",
+        const=None,
+        default=argparse.SUPPRESS,
+    )
     for name in (
         "bh-id",
         "top-depth",
@@ -261,6 +273,12 @@ def _parser() -> argparse.ArgumentParser:
 
     check = commands.add_parser("crs-check", help="Inspect CRS risks without reprojection")
     check.add_argument("input_path", help="CSV, XLSX, DAT, GPKG or SHP file")
+    for command in (inspect, survey, borehole, compare, pumping, geotech):
+        command.add_argument(
+            "--fill-merged-data",
+            action="store_true",
+            help="Propagate explicit Excel merged-cell anchor values into spanned data rows",
+        )
     for command in (clean, check, inspect, project, survey, pumping, geotech):
         command.add_argument(
             "--sheet",
@@ -269,7 +287,7 @@ def _parser() -> argparse.ArgumentParser:
             type=lambda s: int(s) if s.isdecimal() else s,
             help="XLSX worksheet name or zero-based index (default 0)",
         )
-    for command in (inspect, survey, pumping, geotech):
+    for command in (clean, check, inspect, project, survey, pumping, geotech):
         command.add_argument(
             "--header-row",
             type=int,
@@ -333,6 +351,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif command == "pumping-check":
             report = pumping_test_check(**options)
         elif command == "geotech-check":
+            options.setdefault("sample_id_col", "sample_id")
             report = geotech_lab_check(**options)
         else:
             report = crs_preflight_check_file(**options)

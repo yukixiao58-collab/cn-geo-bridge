@@ -12,6 +12,7 @@ from ..parsers._qc import (
     number,
     read_table,
     text,
+    warn_unused_merge_flag,
     write_flags,
 )
 
@@ -104,6 +105,7 @@ def pumping_test_check(
     sheet_name: str | int = 0,
     header_row: int = 1,
     header_rows: int = 1,
+    fill_merged_data: bool = False,
     source_encoding: str | None = None,
     drawdown_tolerance: float = 0.01,
     unit_jump_threshold: float = 100.0,
@@ -131,6 +133,7 @@ def pumping_test_check(
     target = export_target(output_path, overwrite, path)
 
     findings = Findings()
+    warn_unused_merge_flag(fill_merged_data, findings.warnings, path)
     table = read_table(
         path,
         sheet_name,
@@ -138,6 +141,7 @@ def pumping_test_check(
         findings.warnings,
         header_row=header_row,
         header_rows=header_rows,
+        fill_merged_data=fill_merged_data,
     )
     table.validate(
         time_col,

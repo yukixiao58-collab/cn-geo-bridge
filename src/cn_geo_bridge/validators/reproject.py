@@ -14,12 +14,13 @@ from shapely import transform
 
 from ..models import ReprojectCoordsResult, ReprojectFileReport
 from ..parsers._output import check_target, staged_output
-from ..parsers.inspect import _layer_names, _read_gpkg, _worksheet
+from ..parsers._qc import _worksheet, validate_header_args
+from ..parsers.inspect import _layer_names, _read_gpkg
 from .crs import (
     _csv_table,
     _representatives,
     _reproject_batch,
-    _xlsx_coords,
+    _xlsx_table,
     get_cached_transformer,
 )
 
@@ -84,19 +85,20 @@ def _write_excel(
     x: str,
     y: str,
     pairs: list[tuple[float, float]],
+    header_row: int,
+    header_rows: int,
 ) -> None:
     """Append to an in-memory copy, retaining formulas and other worksheets."""
     book = openpyxl.load_workbook(BytesIO(data))
     try:
         sheet = book[_worksheet(book, sheet_name)]
-        _validate_output_columns([c.value for c in sheet[1]], x, y)
         start = sheet.max_column + 1
         if start + 1 > 16384:
             raise ValueError("Insufficient free XLSX columns")
         for index, label in enumerate((x, y), start):
-            cell = sheet.cell(1, index, label)
+            cell = sheet.cell(header_row, index, label)
             cell.data_type = "s"
-        for number, (east, north) in enumerate(pairs, 2):
+        for number, (east, north) in enumerate(pairs, header_row + header_rows):
             sheet.cell(number, start, east)
             sheet.cell(number, start + 1, north)
         with staged_output(target, overwrite) as staged:
@@ -139,21 +141,27 @@ def reproject_coords_file(
     layer: str | None = None,
     source_hint: str | None = None,
     overwrite: bool = False,
+    header_row: int = 1,
+    header_rows: int = 1,
 ) -> ReprojectFileReport:
     """Reproject one table or spatial layer only after all checks succeed."""
     source, target = Path(input_path), Path(output_path)
     suffix = source.suffix.lower()
+    validate_header_args(header_row, header_rows, suffix=suffix)
     if suffix not in {".csv", ".xlsx", ".gpkg"} or suffix != target.suffix.lower():
         raise ValueError("Expected matching input and output suffixes (.csv, .xlsx or .gpkg)")
     check_target(target, overwrite, source)
 
     layer_crs = None
     if suffix == ".csv":
-        header, rows, coords = _csv_table(source, x_col, y_col)
+        header, rows, coords = _csv_table(source, x_col, y_col, header_row, header_rows)
         _validate_output_columns(header, out_x_col, out_y_col)
     elif suffix == ".xlsx":
         data = source.read_bytes()
-        coords = _xlsx_coords(BytesIO(data), x_col, y_col, sheet_name)
+        header, coords = _xlsx_table(
+            BytesIO(data), x_col, y_col, sheet_name, header_row, header_rows
+        )
+        _validate_output_columns(header, out_x_col, out_y_col)
     else:
         _, layer = _layer_names(source, layer)
         frame, options = _read_gpkg(source, layer)
@@ -190,7 +198,17 @@ def reproject_coords_file(
                 for row, xy in zip(rows, pairs, strict=True):
                     writer.writerow([*row, *xy])
     elif suffix == ".xlsx":
-        _write_excel(data, sheet_name, target, overwrite, out_x_col, out_y_col, pairs)
+        _write_excel(
+            data,
+            sheet_name,
+            target,
+            overwrite,
+            out_x_col,
+            out_y_col,
+            pairs,
+            header_row,
+            header_rows,
+        )
     else:
         projected = _transform_layer(frame, source_crs, target_crs)
         if options["FID"]:
