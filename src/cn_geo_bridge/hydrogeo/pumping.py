@@ -1,11 +1,12 @@
 """Deterministic quality checks for groundwater pumping, recovery and water-level tables."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 from ..models import McpPumpingTestQcReport, PumpingTestQcReport
 from ..parsers._qc import (
+    MISSING_MARKERS,
     Findings,
     check_tolerance,
     export_target,
@@ -41,7 +42,6 @@ _STAGE_ALIASES: dict[str, str] = {
     "静水位": "monitoring",
 }
 
-_MISSING_MARKERS = {"/", "-", "--", "—", "–", "na", "n/a", "null", "none"}
 
 _DATETIME_FORMATS = (
     "%Y-%m-%d %H:%M:%S",
@@ -56,10 +56,19 @@ _DATETIME_FORMATS = (
 __all__ = ["LevelMode", "PumpingTestQcReport", "McpPumpingTestQcReport", "pumping_test_check"]
 
 
-def _parse_time(value: object) -> tuple[Literal["numeric", "datetime"], float] | None:
+TimeKey = tuple[Literal["numeric", "naive", "aware"], float]
+
+
+def _datetime_key(value: datetime) -> TimeKey:
+    if value.utcoffset() is None:
+        return "naive", value.replace(tzinfo=UTC).timestamp()
+    return "aware", value.timestamp()
+
+
+def _parse_time(value: object) -> TimeKey | None:
     """Parse elapsed numeric time or standard datetime into a comparable float key."""
     if isinstance(value, datetime):
-        return ("datetime", value.timestamp())
+        return _datetime_key(value)
     num = number(value)
     if num is not None:
         return ("numeric", num)
@@ -68,12 +77,12 @@ def _parse_time(value: object) -> tuple[Literal["numeric", "datetime"], float] |
         return None
     try:
         iso = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
-        return ("datetime", datetime.fromisoformat(iso).timestamp())
+        return _datetime_key(datetime.fromisoformat(iso))
     except ValueError:
         pass
     for fmt in _DATETIME_FORMATS:
         try:
-            return ("datetime", datetime.strptime(raw, fmt).timestamp())
+            return _datetime_key(datetime.strptime(raw, fmt))
         except ValueError:
             continue
     return None
@@ -156,7 +165,7 @@ def pumping_test_check(
         findings.warnings.append("Pumping test table contains no data rows.")
 
     # Track per-(well, stage) state in original row order.
-    last_time: dict[tuple[str, str], tuple[Literal["numeric", "datetime"], float]] = {}
+    last_time: dict[tuple[str, str], TimeKey] = {}
     last_level: dict[tuple[str, str], float] = {}
     well_static: dict[str, float] = {}
     wells: set[str] = set()
@@ -219,7 +228,16 @@ def pumping_test_check(
                 )
             elif series_key in last_time:
                 prev_kind, prev_val = last_time[series_key]
-                if prev_kind != time_kind:
+                if {prev_kind, time_kind} == {"naive", "aware"}:
+                    findings.add(
+                        "pumping",
+                        i,
+                        well,
+                        "mixed_timezones",
+                        "Mixed timezone-aware and naive timestamps. Naive timestamps use UTC.",
+                        "warning",
+                    )
+                if (prev_kind == "numeric") != (time_kind == "numeric"):
                     findings.add(
                         "pumping",
                         i,
@@ -243,18 +261,18 @@ def pumping_test_check(
                         "non_monotonic_time",
                         f"Time {text(row[time_col])} goes backwards in {time_col}.",
                     )
-                else:
-                    last_time[series_key] = parsed_time
-            else:
+            if time_kind != "numeric" or time_val >= 0:
                 last_time[series_key] = parsed_time
 
         # 2. Static level resolution (explicit only; never inferred from row 1).
         h0: float | None = float(static_level) if static_level is not None else None
         if static_level_col is not None:
             raw_h0 = text(row[static_level_col])
-            is_blank_h0 = not raw_h0 or raw_h0.casefold() in _MISSING_MARKERS
+            is_blank_h0 = not raw_h0 or raw_h0.casefold() in MISSING_MARKERS
             parsed_h0 = None if is_blank_h0 else number(row[static_level_col])
-            if parsed_h0 is None:
+            if is_blank_h0 and well in well_static:
+                h0 = well_static[well]
+            elif parsed_h0 is None:
                 findings.add(
                     "pumping",
                     i,
@@ -348,7 +366,7 @@ def pumping_test_check(
 
         if drawdown_col is not None:
             raw_dd = text(row[drawdown_col])
-            is_blank_dd = not raw_dd or raw_dd.casefold() in _MISSING_MARKERS
+            is_blank_dd = not raw_dd or raw_dd.casefold() in MISSING_MARKERS
             s_rec = None if is_blank_dd else number(row[drawdown_col])
             if s_rec is None:
                 findings.add(
@@ -383,7 +401,7 @@ def pumping_test_check(
         # 5. Discharge rate checks (stage-aware).
         if discharge_col is not None:
             raw_q = text(row[discharge_col])
-            is_blank_q = not raw_q or raw_q.casefold() in _MISSING_MARKERS
+            is_blank_q = not raw_q or raw_q.casefold() in MISSING_MARKERS
             q = None if is_blank_q else number(row[discharge_col])
             if q is None:
                 if not is_blank_q:

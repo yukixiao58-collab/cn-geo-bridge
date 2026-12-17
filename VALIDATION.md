@@ -32,7 +32,8 @@ markers. Without a hemisphere, a standalone coordinate may reach ±180°.
 CSV latitude is limited to ±90°. An invalid axis stays blank in the output
 while a valid companion value is retained.
 
-Use comma-separated UTF-8 input with unique headers and consistent row widths.
+Use comma-separated input with unique headers and consistent row widths.
+Coordinate cleaning uses the shared encoding detector and decodes the CSV in memory.
 Output is UTF-8 without a BOM. Reserve `lon_dd`, `lat_dd`, `parse_status` and
 `parse_error` for the appended results. Data row numbering starts at 1.
 Only pass `overwrite=True` after confirming replacement of a separate output.
@@ -403,11 +404,35 @@ desensitized; real-data backtesting remains deferred until user datasets arrive.
 
 - `tests/test_geotech_lab.py` and `sample_data/geotech_lab_sample.csv` test
   both `percent` and `fraction` ratio conventions, non-plastic markers (`NP`,
-  `无塑性`, `无`), Atterberg consistency ($I_P$ in percentage points, $I_L$
+  `无塑性`), missing values (`无`), Atterberg consistency ($I_P$ in percentage points, $I_L$
   dimensionless, skipping derived checks when $I_P \le 0$), saturation bounds,
   void ratio, specific gravity, wet/dry densities, three-phase ($S_r e = w G_s$)
   and $\rho_d = \rho/(1+w)$ warnings, plus optional borehole collar depth checks
   protecting both input files.
+
+### Field-table regression checks
+
+`tests/test_review_regressions.py` covers the following cases.
+
+- `review_lab.csv` keeps numeric checks active when another field contains NP.
+  Dry density is compared with Gs/(1+e) assuming water density of 1 g/cm³.
+  Differences above max(density_tolerance, 0.03 g/cm³) produce a warning.
+- `review_water.csv` treats naive times as UTC, warns at transitions between
+  naive and offset-aware times, and compares successive valid readings per
+  well and stage. Blank static levels reuse the first explicit value for the
+  well. Single-table borehole metadata can likewise be omitted after entry.
+  Conflicting explicit values still trigger findings.
+- QC skips empty CSV records and formatted trailing Excel rows. Coordinate
+  cleaning skips fully blank rows and trims unused trailing Excel columns.
+  With fallback enabled, the extra export field `via_llm` indicates attempted
+  transcription, including failed attempts. The parser still checks the result.
+- `review_big5.csv` verifies Big5 decoding with a warning. Statistical detection
+  samples up to 1 MiB and checks the codec against the full file. Ambiguous
+  inputs may require explicit source_encoding in fix_cn_encoding.
+- Generated GeoPackages verify nullable integer CASS identifiers above 2^53.
+  Mocked Linux and macOS calls verify exclusive rename flags and collision
+  handling without hard links. If neither atomic mechanism works, publication
+  fails. These mocks do not validate individual NAS or removable filesystems.
 
 ### MCP profiles & CLI
 

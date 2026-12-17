@@ -18,6 +18,8 @@ from ..models import QcIssue
 from ._output import check_target, staged_output
 from .encoding import _detect_source
 
+MISSING_MARKERS = {"/", "-", "--", "—", "–", "na", "n/a", "null", "none", "无"}
+
 
 def text(value: object) -> str:
     return "" if value is None else str(value).strip()
@@ -210,7 +212,7 @@ def read_table(
     """Read a one-based header band, padding short records and rejecting excess fields.
 
     Defaults preserve literal labels and the streaming Excel reader. Custom
-    headers combine up to five rows and exclude blank CSV records. Excel
+    headers combine up to five rows. Blank CSV records are excluded. Excel
     retains blank records between populated rows for stable issue indices.
     Only explicit Excel merges can propagate values into data cells.
     """
@@ -220,7 +222,7 @@ def read_table(
     if suffix == ".csv":
         reader = csv.reader(StringIO(read_text(path, encoding, warnings), newline=""), strict=True)
         header = _csv_header(reader, header_row, header_rows)
-        rows = [tuple(row) for row in reader if row and (default_header or any(map(text, row)))]
+        rows = [tuple(row) for row in reader if any(map(text, row))]
     elif suffix == ".xlsx":
         stream = default_header and not fill_merged_data
         book = openpyxl.load_workbook(path, read_only=stream, data_only=True)
@@ -237,6 +239,8 @@ def read_table(
             values = ws.iter_rows(values_only=True)
             header = ["" if value is None else str(value) for value in next(values, ())]
             rows = list(values)
+            while rows and not any(map(text, rows[-1])):
+                rows.pop()
         finally:
             book.close()
     else:

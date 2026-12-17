@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
+from io import StringIO
 from pathlib import Path
 from typing import Literal
 
@@ -12,19 +13,19 @@ import openpyxl
 
 from ..models import CoordParseResult, CsvCleanReport, CsvCleanRow
 from ._output import check_target, staged_output
-from ._qc import _csv_header, _merged_table, text, validate_header_args
+from ._qc import _csv_header, _merged_table, _worksheet, read_text, text, validate_header_args
 
 _LABELS = {"东经": "E", "西经": "W", "北纬": "N", "南纬": "S"}
 _SYMBOLS = str.maketrans(
-    "０１２３４５６７８９．－＋＇＂　′″‘’“”º˚度分秒",
-    "0123456789.-+'\" '\"''\"\"°°°'\"",
+    "０１２３４５６７８９．－＋＇＂　′″‘’“”º˚度分秒−ＥＷＮＳｅｗｎｓ",
+    "0123456789.-+'\" '\"''\"\"°°°'\"-EWNSEWNS",
 )
 _COORD = re.compile(
     r"""(?P<prefix>[EWNS])?\s*(?P<sign>[+-]?)\s*
     (?:
         (?P<deg>[0-9]+)\s*°\s*
         (?:
-            (?P<min>[0-9]+)\s*'\s*(?P<sec>[0-9]+(?:\.[0-9]+)?)\s*"
+            (?P<min>[0-9]+)\s*'\s*(?P<sec>[0-9]+(?:\.[0-9]+)?)\s*(?:"|'')
           | (?P<dm>[0-9]+(?:\.[0-9]+)?)\s*'
         )
       | (?P<dd>[0-9]+(?:\.[0-9]+)?)\s*°?
@@ -109,7 +110,9 @@ def _clean_row(
     def parse(raw: str, axis: Literal["lon", "lat"]) -> CoordParseResult:
         result = _parse_coord(raw, axis)
         if normalize and result.error == SYNTAX_ERROR:
-            result = _parse_coord(normalize(raw), axis).model_copy(update={"raw": raw})
+            result = _parse_coord(normalize(raw), axis).model_copy(
+                update={"raw": raw, "via_llm": True}
+            )
         return result
 
     lon = parse(record[lon_col], "lon")
@@ -122,6 +125,7 @@ def _clean_row(
     return CsvCleanRow(
         row_index=index,
         point_id=record.get(id_col, ""),
+        via_llm=lon.via_llm or lat.via_llm,
         raw_lon=lon.raw,
         raw_lat=lat.raw,
         lon_dd=lon.decimal_degrees,
@@ -131,12 +135,12 @@ def _clean_row(
     )
 
 
-def _check_header(header: list[str], lon_col: str, lat_col: str) -> None:
+def _check_header(header: list[str], lon_col: str, lat_col: str, columns: list[str]) -> None:
     if lon_col == lat_col:
         raise ValueError("Longitude and latitude require distinct columns")
     if lon_col not in header or lat_col not in header:
         raise ValueError(f"Required coordinate columns: {lon_col}, {lat_col}")
-    if len(set(header)) != len(header) or set(header).intersection(_OUTPUT_COLUMNS):
+    if len(set(header)) != len(header) or set(header).intersection(columns):
         raise ValueError("Duplicate header or output column already present")
 
 
@@ -157,23 +161,24 @@ def clean_coords_csv(
     validate_header_args(header_row, header_rows)
     source, target = Path(input_path), Path(output_path)
     check_target(target, overwrite, source)
+    columns = [*_OUTPUT_COLUMNS, "via_llm"] if normalize else _OUTPUT_COLUMNS
 
     rows: list[CsvCleanRow] = []
     total = failed = 0
-    default_header = (header_row, header_rows) == (1, 1)
-    with source.open("r", encoding="utf-8-sig", newline="") as stream:
+    warnings: list[str] = []
+    with StringIO(read_text(source, None, warnings), newline="") as stream:
         reader = csv.reader(stream, strict=True)
         header = _csv_header(reader, header_row, header_rows)
-        _check_header(header, lon_col, lat_col)
+        _check_header(header, lon_col, lat_col, columns)
 
         with (
             staged_output(target, overwrite) as staged,
             staged.open("w", encoding="utf-8", newline="") as out,
         ):
             writer = csv.writer(out)
-            writer.writerow([*header, *_OUTPUT_COLUMNS])
+            writer.writerow([*header, *columns])
             for fields in reader:
-                if not fields or (not default_header and not any(map(text, fields))):
+                if not any(map(text, fields)):
                     continue
                 if len(fields) != len(header):
                     raise ValueError(f"Wrong field count at CSV line {reader.line_num}")
@@ -183,7 +188,16 @@ def clean_coords_csv(
                 failed += row.status == "error"
                 if row_limit is None or total <= row_limit:
                     rows.append(row)
-                writer.writerow([*fields, row.lon_dd, row.lat_dd, row.status, row.error])
+                writer.writerow(
+                    [
+                        *fields,
+                        row.lon_dd,
+                        row.lat_dd,
+                        row.status,
+                        row.error,
+                        *([row.via_llm] if normalize else []),
+                    ]
+                )
 
     return CsvCleanReport(
         input_path=str(source),
@@ -192,6 +206,7 @@ def clean_coords_csv(
         cleaned_rows=total - failed,
         failed_rows=failed,
         rows=rows,
+        warnings=warnings,
     )
 
 
@@ -227,30 +242,32 @@ def clean_coords_excel(
     if source.suffix.lower() != ".xlsx" or dst not in {".xlsx", ".csv"}:
         raise ValueError("Expected .xlsx input and .xlsx or .csv output")
     check_target(target, overwrite, source)
+    columns = [*_OUTPUT_COLUMNS, "via_llm"] if normalize else _OUTPUT_COLUMNS
     default_header = (header_row, header_rows) == (1, 1)
     book = openpyxl.load_workbook(source, read_only=default_header, data_only=True)
     try:
-        if isinstance(sheet_name, int):
-            if not 0 <= sheet_name < len(book.worksheets):
-                raise ValueError(f"Invalid worksheet index: {sheet_name}")
-            sheet = book.worksheets[sheet_name]
-        else:
-            if sheet_name not in book.sheetnames:
-                raise ValueError(f"Unknown worksheet: {sheet_name}")
-            sheet = book[sheet_name]
+        sheet = book[_worksheet(book, sheet_name)]
         title = sheet.title
         if default_header:
             values = list(sheet.iter_rows(values_only=True))
             header = [_cell_text(cell) for cell in values.pop(0)] if values else []
+            while (
+                header
+                and not header[-1].strip()
+                and not any(row[len(header) - 1] is not None for row in values)
+            ):
+                header.pop()
+            values = [row[: len(header)] for row in values]
         else:
             table = _merged_table(sheet, header_row, header_rows)
             header, values = table.header, table.rows
     finally:
         book.close()
 
-    _check_header(header, lon_col, lat_col)
+    _check_header(header, lon_col, lat_col, columns)
     rows: list[CsvCleanRow] = []
-    output: list[list[object]] = [[*header, *_OUTPUT_COLUMNS]]
+    output: list[list[object]] = [[*header, *columns]]
+    values = [row for row in values if any(map(text, row))]
     total = len(values)
     failed = 0
     for index, cells in enumerate(values, 1):
@@ -262,7 +279,16 @@ def clean_coords_excel(
         if row_limit is None or index <= row_limit:
             rows.append(row)
         original = cells if dst == ".xlsx" else strings
-        output.append([*original, row.lon_dd, row.lat_dd, row.status, row.error])
+        output.append(
+            [
+                *original,
+                row.lon_dd,
+                row.lat_dd,
+                row.status,
+                row.error,
+                *([row.via_llm] if normalize else []),
+            ]
+        )
 
     report = CsvCleanReport(
         input_path=str(source),

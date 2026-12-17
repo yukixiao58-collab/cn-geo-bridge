@@ -2,18 +2,19 @@
 
 import csv
 import math
-import os
 import warnings
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import geopandas as gpd
 import pandas as pd
+import pyogrio
 from shapely.geometry import Point
 
 from ..models import CassBridgeReport, CassPoint, CassRowError
+from ._gpkg import _read_gpkg as read_exact_gpkg
+from ._output import check_target, staged_output
 
 _Records = tuple[list[CassPoint], list[CassRowError]]
 _HEADER = ["id", "code", "E", "N", "Z"]
@@ -126,13 +127,14 @@ def _read_gpkg(
     """Read the first layer, preferring geometry Z over an attribute."""
     if len({identifier, code, z}) != 3:
         raise ValueError("CASS ID, code and Z require distinct columns")
-    frame = gpd.read_file(source)
+    layer = pyogrio.list_layers(source)[0, 0]
+    frame, _ = read_exact_gpkg(source, layer)
     if identifier not in frame.columns:
         raise ValueError(f"Missing GeoPackage ID column: {identifier}")
     points, errors = [], []
     for number, row in enumerate(frame.to_dict("records"), 1):
         try:
-            geom = row.get("geometry")
+            geom = row.get(frame.geometry.name) if isinstance(frame, gpd.GeoDataFrame) else None
             if not isinstance(geom, Point) or geom.is_empty:
                 raise ValueError("Expected a non-empty Point geometry")
             height = str(geom.z) if geom.has_z else _attribute(row.get(z))
@@ -186,13 +188,10 @@ def cass_dat_bridge(
 ) -> CassBridgeReport:
     """Convert one file, publishing a separate output only after validation."""
     source, target = Path(input_path), Path(output_path)
-    if source.resolve() == target.resolve() or (target.exists() and target.samefile(source)):
-        raise ValueError("Input and output must be different files")
+    check_target(target, overwrite, source)
     src, dst = source.suffix.lower(), target.suffix.lower()
     if (src, dst) not in {(".dat", ".csv"), (".dat", ".gpkg"), (".csv", ".dat"), (".gpkg", ".dat")}:
         raise ValueError(f"Unsupported conversion: {src} to {dst}")
-    if target.exists() and not overwrite:
-        raise FileExistsError(target)
 
     reported_crs = crs if dst == ".gpkg" else None
     if src == ".dat":
@@ -217,9 +216,7 @@ def cass_dat_bridge(
         crs=reported_crs,
         errors=errors,
     )
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=target.parent) as folder:
-        staged = Path(folder) / ("points" + dst)
+    with staged_output(target, overwrite) as staged:
         if dst == ".gpkg":
             _write_gpkg(staged, points, crs, layer)
         else:
@@ -233,10 +230,4 @@ def cass_dat_bridge(
                         writer.writerow(line.split(","))
                     else:
                         stream.write(line + "\n")
-        if overwrite:
-            os.replace(staged, target)
-        elif os.name == "nt":
-            os.rename(staged, target)  # Windows refuses to replace an existing target.
-        else:
-            os.link(staged, target)  # Exclusive publication even if another writer raced us.
     return report

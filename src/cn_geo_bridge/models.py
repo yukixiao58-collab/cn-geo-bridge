@@ -9,6 +9,7 @@ class CoordParseResult(BaseModel):
     """Original coordinate and its conversion or error."""
 
     raw: str
+    via_llm: bool = False
     decimal_degrees: float | None
     format_detected: Literal["dd", "dms", "dm", "unparseable"]
     hemisphere: Literal["E", "W", "N", "S"] | None = None
@@ -21,6 +22,7 @@ class CsvCleanRow(BaseModel):
 
     row_index: int
     point_id: str
+    via_llm: bool = False
     raw_lon: str
     raw_lat: str
     lon_dd: float | None
@@ -38,6 +40,7 @@ class CsvCleanReport(BaseModel):
     cleaned_rows: int
     failed_rows: int
     rows: list[CsvCleanRow]
+    warnings: list[str] = Field(default_factory=list)
 
 
 class McpCsvCleanReport(CsvCleanReport):

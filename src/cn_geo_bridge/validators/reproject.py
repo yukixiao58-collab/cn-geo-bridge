@@ -13,9 +13,10 @@ from pyproj import CRS
 from shapely import transform
 
 from ..models import ReprojectCoordsResult, ReprojectFileReport
+from ..parsers._gpkg import _read_gpkg
 from ..parsers._output import check_target, staged_output
 from ..parsers._qc import _worksheet, validate_header_args
-from ..parsers.inspect import _layer_names, _read_gpkg
+from ..parsers.inspect import _layer_names
 from .crs import (
     _csv_table,
     _representatives,

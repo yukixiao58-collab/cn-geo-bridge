@@ -108,7 +108,7 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["cn-geo-bridge@1.0.0", "mcp", "--profile", "all"]
+      "args": ["cn-geo-bridge@1.0.1", "mcp", "--profile", "all"]
     }
   }
 }
@@ -117,10 +117,10 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
 也可以在命令行直接零安装体验 / Try the CLI directly. Replace the sample path with a local table if running outside the checkout.
 
 ```sh
-uvx cn-geo-bridge@1.0.0 inspect-table sample_data/lizheng_geotech_sample.xlsx
-uvx cn-geo-bridge@1.0.0 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
-uvx cn-geo-bridge@1.0.0 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
-uvx cn-geo-bridge@1.0.0 geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
+uvx cn-geo-bridge@1.0.1 inspect-table sample_data/lizheng_geotech_sample.xlsx
+uvx cn-geo-bridge@1.0.1 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
+uvx cn-geo-bridge@1.0.1 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
+uvx cn-geo-bridge@1.0.1 geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
 uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 ```
 

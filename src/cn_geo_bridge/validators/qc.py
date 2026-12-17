@@ -8,6 +8,7 @@ import pandas as pd
 from pyproj import CRS
 
 from ..models import SurveyPointQcReport
+from ..parsers._gpkg import _read_gpkg
 from ..parsers._qc import (
     Findings,
     Table,
@@ -21,7 +22,7 @@ from ..parsers._qc import (
     warn_unused_merge_flag,
     write_flags,
 )
-from ..parsers.inspect import _layer_names, _read_gpkg
+from ..parsers.inspect import _layer_names
 from ._neighbors import Point, different_ids
 from .crs import _coordinate_columns, _swapped_geographic, _swapped_projected
 

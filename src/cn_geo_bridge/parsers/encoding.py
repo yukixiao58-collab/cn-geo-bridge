@@ -31,9 +31,15 @@ def detect_chinese_encoding(raw_bytes: bytes) -> tuple[str, float]:
     except UnicodeDecodeError:
         pass
 
-    guess = chardet.detect(raw_bytes)
+    guess = chardet.detect(raw_bytes[: 1024 * 1024])
     name = (guess.get("encoding") or "").lower()
     confidence = float(guess.get("confidence") or 0)
+    if name in {"big5", "big5hkscs", "cp950"}:
+        try:
+            raw_bytes.decode(name)
+            return name, confidence
+        except UnicodeDecodeError:
+            pass
     if name in {"gb2312", "gbk", "gb18030"}:
         for candidate in (name, "gb18030"):
             try:
@@ -120,6 +126,10 @@ def _detect_source(
         encoding, confidence = source_encoding, 1.0
 
     notes: list[str] = []
+    if source_encoding is None and encoding in {"big5", "big5hkscs", "cp950"}:
+        notes.append(
+            "Detected Big5-family text. Verify Chinese labels or set source_encoding explicitly."
+        )
     if source_encoding is None and encoding == "utf-8" and confidence < 1:
         notes.append(
             "Ambiguous UTF-8 / GB18030 bytes. Verify output or set source_encoding explicitly."

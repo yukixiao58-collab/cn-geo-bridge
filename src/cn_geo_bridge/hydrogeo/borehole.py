@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..models import BoreholeStrataQcReport
 from ..parsers._qc import (
+    MISSING_MARKERS,
     Findings,
     Table,
     check_tolerance,
@@ -285,7 +286,21 @@ def borehole_strata_check(
     elif collar_elev_col is not None or final_depth_col is not None:
         for i, row in enumerate(strata.records(), 1):
             bh = text(row[bh_id_col])
-            current = _metadata(row, collar_elev_col, final_depth_col, "strata", i, bh, findings)
+            prior = metadata.get(bh, _Meta())
+            elevation, final = collar_elev_col, final_depth_col
+            if (
+                elevation
+                and prior.elevation is not None
+                and text(row[elevation]).casefold() in MISSING_MARKERS | {""}
+            ):
+                elevation = None
+            if (
+                final
+                and prior.final is not None
+                and text(row[final]).casefold() in MISSING_MARKERS | {""}
+            ):
+                final = None
+            current = _metadata(row, elevation, final, "strata", i, bh, findings)
             if bh and _merge_meta(
                 metadata.setdefault(bh, _Meta()), current, depth_tolerance, elev_tolerance
             ):

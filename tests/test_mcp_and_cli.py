@@ -148,8 +148,10 @@ def test_batch_transcription(tmp_path, monkeypatch, capsys):
     source = DATA / "coord_transcription_sample.csv"
     before = source.read_bytes()
     calls = []
+    clients = []
 
     def transcribe(raw, config, *, client):
+        clients.append(client)
         calls.append(raw)
         assert config == LLMConfig(base_url="http://local", model="mock", api_key="test")
         return DMS if raw == RAW else "90.000000001"
@@ -176,6 +178,8 @@ def test_batch_transcription(tmp_path, monkeypatch, capsys):
     assert first["raw_lon"] == RAW and first["lon_dd"] == 104.39588889
     assert second["lat_dd"] is None and "90" in second["error"]
     assert calls == [RAW, second["raw_lat"]]
+    assert first["via_llm"] and second["via_llm"]
+    assert clients[0] is clients[1] and clients[0].is_closed
     assert source.read_bytes() == before
 
 

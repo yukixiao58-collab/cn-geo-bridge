@@ -113,8 +113,10 @@ def clean_dirty_coords_with_fallback(
         return result
     normalized = _transcribe(raw, llm_config, client)
     if not normalized or normalized == "UNPARSEABLE":
-        return result.model_copy(update={"error": "Coordinate transcription failed"})
-    return clean_dirty_coords(normalized).model_copy(update={"raw": raw})
+        return result.model_copy(
+            update={"via_llm": True, "error": "Coordinate transcription failed"}
+        )
+    return clean_dirty_coords(normalized).model_copy(update={"raw": raw, "via_llm": True})
 
 
 def clean_coordinates(
@@ -145,22 +147,24 @@ def clean_coordinates(
     if raw is not None or not input_path or not output_path:
         raise ValueError("Supply raw alone or both input_path and output_path")
 
-    def normalize(value: str) -> str:
-        return _transcribe(value, llm_config)
+    with httpx.Client() if use_llm_fallback else nullcontext() as client:
 
-    options = dict(
-        lon_col=lon_col,
-        lat_col=lat_col,
-        id_col=id_col,
-        overwrite=overwrite,
-        normalize=normalize if use_llm_fallback else None,
-        row_limit=row_limit,
-        header_row=header_row,
-        header_rows=header_rows,
-    )
-    suffix = Path(input_path).suffix.lower()
-    if suffix == ".xlsx":
-        return clean_coords_excel(input_path, output_path, sheet_name=sheet_name, **options)
-    if suffix == ".csv" and Path(output_path).suffix.lower() == ".csv":
-        return clean_coords_csv(input_path, output_path, **options)
-    raise ValueError("Expected CSV to CSV or XLSX to CSV/XLSX")
+        def normalize(value: str) -> str:
+            return _transcribe(value, llm_config, client)
+
+        options = dict(
+            lon_col=lon_col,
+            lat_col=lat_col,
+            id_col=id_col,
+            overwrite=overwrite,
+            normalize=normalize if use_llm_fallback else None,
+            row_limit=row_limit,
+            header_row=header_row,
+            header_rows=header_rows,
+        )
+        suffix = Path(input_path).suffix.lower()
+        if suffix == ".xlsx":
+            return clean_coords_excel(input_path, output_path, sheet_name=sheet_name, **options)
+        if suffix == ".csv" and Path(output_path).suffix.lower() == ".csv":
+            return clean_coords_csv(input_path, output_path, **options)
+        raise ValueError("Expected CSV to CSV or XLSX to CSV/XLSX")

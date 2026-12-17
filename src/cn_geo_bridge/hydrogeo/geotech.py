@@ -7,6 +7,7 @@ from typing import Literal
 
 from ..models import GeotechLabQcReport, McpGeotechLabQcReport
 from ..parsers._qc import (
+    MISSING_MARKERS,
     Findings,
     Table,
     check_tolerance,
@@ -28,10 +29,8 @@ _NON_PLASTIC_MARKERS = {
     "nonplastic",
     "无塑性",
     "非塑性",
-    "无",
 }
 
-_MISSING_MARKERS = {"/", "-", "--", "—", "–", "na", "n/a", "null", "none"}
 
 _DEPTH_RANGE_RE = re.compile(
     r"^\s*([+-]?\d+(?:\.\d+)?)\s*[-~～–—至]\s*([+-]?\d+(?:\.\d+)?)\s*(?:m|米)?\s*$",
@@ -51,7 +50,7 @@ def _parse_depth_range(value: object) -> tuple[float | None, float | None, bool]
     if num is not None:
         return (num, num, False)
     raw = text(value)
-    if not raw or raw.casefold() in _MISSING_MARKERS:
+    if not raw or raw.casefold() in MISSING_MARKERS:
         return (None, None, False)
     match = _DEPTH_RANGE_RE.match(raw)
     if match:
@@ -85,7 +84,7 @@ def _parse_optional_number(
         return (None, False, False)
     raw = row[col]
     raw_text = text(raw)
-    if not raw_text or raw_text.casefold() in _MISSING_MARKERS:
+    if not raw_text or raw_text.casefold() in MISSING_MARKERS:
         return (None, False, False)
     if allow_non_plastic and _is_non_plastic(raw):
         return (None, False, True)
@@ -404,18 +403,12 @@ def geotech_lab_check(
                 )
 
         # 3. Atterberg limits (wL, wP, IP in percentage points, IL dimensionless).
-        wl_val, bad_wl, np_wl = _parse_optional_number(
-            row, liquid_limit_col, allow_non_plastic=True
-        )
-        wp_val, bad_wp, np_wp = _parse_optional_number(
-            row, plastic_limit_col, allow_non_plastic=True
-        )
-        ip_val, bad_ip, np_ip = _parse_optional_number(
+        wl_val, bad_wl, _ = _parse_optional_number(row, liquid_limit_col, allow_non_plastic=True)
+        wp_val, bad_wp, _ = _parse_optional_number(row, plastic_limit_col, allow_non_plastic=True)
+        ip_val, bad_ip, _ = _parse_optional_number(
             row, plasticity_index_col, allow_non_plastic=True
         )
-        il_val, bad_il, np_il = _parse_optional_number(
-            row, liquidity_index_col, allow_non_plastic=True
-        )
+        il_val, bad_il, _ = _parse_optional_number(row, liquidity_index_col, allow_non_plastic=True)
         for col_name, bad in (
             (liquid_limit_col, bad_wl),
             (plastic_limit_col, bad_wp),
@@ -427,67 +420,68 @@ def geotech_lab_check(
                     "geotech", i, sid, "invalid_numeric_value", f"Invalid value in {col_name}."
                 )
 
-        if not (np_wl or np_wp or np_ip or np_il):
-            wl_pct = wl_val * pct_scale if wl_val is not None else None
-            wp_pct = wp_val * pct_scale if wp_val is not None else None
-            if wl_pct is not None and wl_pct < 0:
-                findings.add(
-                    "geotech",
-                    i,
-                    sid,
-                    "negative_atterberg_limit",
-                    f"Negative liquid limit {wl_val}.",
-                )
-            if wp_pct is not None and wp_pct < 0:
-                findings.add(
-                    "geotech",
-                    i,
-                    sid,
-                    "negative_atterberg_limit",
-                    f"Negative plastic limit {wp_val}.",
-                )
-            if ip_val is not None and ip_val <= 0:
-                findings.add(
-                    "geotech",
-                    i,
-                    sid,
-                    "non_positive_plasticity_index",
-                    f"Plasticity index {ip_val} must be positive for plastic soils.",
-                )
+        wl_pct = wl_val * pct_scale if wl_val is not None else None
+        wp_pct = wp_val * pct_scale if wp_val is not None else None
+        if wl_pct is not None and wl_pct < 0:
+            findings.add(
+                "geotech",
+                i,
+                sid,
+                "negative_atterberg_limit",
+                f"Negative liquid limit {wl_val}.",
+            )
+        if wp_pct is not None and wp_pct < 0:
+            findings.add(
+                "geotech",
+                i,
+                sid,
+                "negative_atterberg_limit",
+                f"Negative plastic limit {wp_val}.",
+            )
+        if ip_val is not None and ip_val <= 0:
+            findings.add(
+                "geotech",
+                i,
+                sid,
+                "non_positive_plasticity_index",
+                f"Plasticity index {ip_val} must be positive for plastic soils.",
+            )
 
-            if wl_pct is not None and wp_pct is not None and wl_pct >= 0 and wp_pct >= 0:
-                ip_calc = wl_pct - wp_pct
-                if ip_calc <= 0:
+        if wl_pct is not None and wp_pct is not None and wl_pct >= 0 and wp_pct >= 0:
+            ip_calc = wl_pct - wp_pct
+            if ip_calc <= 0:
+                findings.add(
+                    "geotech",
+                    i,
+                    sid,
+                    "plastic_limit_ge_liquid_limit",
+                    f"Plastic limit ({wp_pct:.2f}%) >= liquid limit ({wl_pct:.2f}%).",
+                )
+            else:
+                if ip_val is not None and ip_val > 0 and abs(ip_val - ip_calc) > index_tolerance:
                     findings.add(
                         "geotech",
                         i,
                         sid,
-                        "plastic_limit_ge_liquid_limit",
-                        f"Plastic limit ({wp_pct:.2f}%) >= liquid limit ({wl_pct:.2f}%).",
+                        "plasticity_index_mismatch",
+                        f"Recorded IP ({ip_val:.2f} percentage points, even in fraction mode) "
+                        f"differs from wL - wP ({ip_calc:.2f}).",
                     )
-                else:
-                    if (
-                        ip_val is not None
-                        and ip_val > 0
-                        and abs(ip_val - ip_calc) > index_tolerance
-                    ):
+                if (
+                    (ip_val is None or ip_val > 0)
+                    and il_val is not None
+                    and w_pct is not None
+                    and w_pct >= 0
+                ):
+                    il_calc = (w_pct - wp_pct) / ip_calc
+                    if abs(il_val - il_calc) > liquidity_tolerance:
                         findings.add(
                             "geotech",
                             i,
                             sid,
-                            "plasticity_index_mismatch",
-                            f"Recorded IP ({ip_val:.2f}) differs from wL - wP ({ip_calc:.2f}).",
+                            "liquidity_index_mismatch",
+                            f"Recorded IL ({il_val:.3f}) != (w - wP)/IP ({il_calc:.3f}).",
                         )
-                    if il_val is not None and w_pct is not None and w_pct >= 0:
-                        il_calc = (w_pct - wp_pct) / ip_calc
-                        if abs(il_val - il_calc) > liquidity_tolerance:
-                            findings.add(
-                                "geotech",
-                                i,
-                                sid,
-                                "liquidity_index_mismatch",
-                                f"Recorded IL ({il_val:.3f}) != (w - wP)/IP ({il_calc:.3f}).",
-                            )
 
         # 4. Saturation Sr (%).
         sr_val, bad_sr, _ = _parse_optional_number(row, saturation_col)
@@ -661,7 +655,27 @@ def geotech_lab_check(
                         "warning",
                     )
 
-        # 8. Three-phase consistency warning: Sr * e == w * Gs.
+        # 8. Three-phase consistency checks.
+        if (
+            gs_val is not None
+            and gs_val > 0
+            and e_val is not None
+            and e_val > 0
+            and rhod_val is not None
+            and rhod_val > 0
+        ):
+            # Water density is 1 g/cm³. Compare in density units to reuse the tolerance.
+            phase_density = gs_val / (1 + e_val)
+            if abs(rhod_val - phase_density) > max(density_tolerance, 0.03):
+                findings.add(
+                    "geotech",
+                    i,
+                    sid,
+                    "void_ratio_density_mismatch",
+                    f"Dry density ({rhod_val:.3f}) != Gs/(1+e) ({phase_density:.3f} g/cm³).",
+                    "warning",
+                )
+
         if (
             sr_pct is not None
             and 0 <= sr_pct <= 100.0 + saturation_tolerance

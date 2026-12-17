@@ -3,6 +3,28 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [1.0.1] - 2026-12-18
+
+### Fixed
+
+- Keep numeric Atterberg checks active alongside non-plastic markers and warn
+  on inconsistent void ratio, specific gravity and dry density.
+- Compare pumping timestamps independently of the host timezone. Naive times
+  use UTC and mixed timezone conventions trigger a warning. Avoid cascading
+  time errors and reuse previously supplied per-well or per-hole metadata.
+- Ignore unused Excel formatting during coordinate cleaning, accept GBK CSV
+  input and verify Big5 candidates before falling back to GB18030.
+- Preserve nullable integer point IDs in CASS exports. Use exclusive rename
+  where supported when POSIX hard links are unavailable.
+
+### Compatibility
+
+- Coordinate reports add warnings and a via_llm flag. With model fallback
+  enabled, exported tables include a via_llm column for attempted transcription.
+  Model access remains opt-in and uses one HTTP client per batch.
+- Coordinate CSV cleaning now decodes the full input in memory. Verify
+  ambiguous Chinese encodings before using the output.
+
 ## [1.0.0] - 2026-12-16
 
 First stable release (`Production/Stable`) freezing the 11-tool CLI/MCP API and
@@ -139,6 +161,7 @@ JSON output schemas across all four domain profiles (`core`: 6, `gis`: 8,
   - FastMCP stdio server (`cn-geo-bridge-mcp`) and `argparse` CLI (`cn-geo-bridge`).
   - Desensitized synthetic sample files in `sample_data/`, 191 `pytest` tests (`-W error`), `ruff` linting, GitHub Actions CI (Ubuntu & Windows, Python 3.11 & 3.12), PyPI Trusted Publishing workflow, MIT License, and bilingual Chinese + English documentation (`README.md`, `VALIDATION.md`).
 
+[1.0.1]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v1.0.1
 [1.0.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v1.0.0
 [0.6.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.6.0
 [0.5.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.5.0
