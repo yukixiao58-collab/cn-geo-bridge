@@ -4,6 +4,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/cn-geo-bridge.svg)](https://pypi.org/project/cn-geo-bridge/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![M8ven Score](https://m8ven.ai/badge/mcp/yukixiao58-collab-cn-geo-bridge-jhk3jj?v=a0d44081d2a02df671d7a3f7d9b7b7fd)](https://m8ven.ai/mcp/yukixiao58-collab-cn-geo-bridge-jhk3jj?s=readme)
 
 用于中国测绘与地质数据的本地命令行工具和 MCP 服务。默认无需模型，结果以 JSON 返回。  
 Local CLI and MCP server for Chinese survey, GIS, hydrogeology and engineering-geology data. All eleven tools work without a model and return JSON reports.
