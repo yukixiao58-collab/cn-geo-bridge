@@ -39,8 +39,8 @@ Two cross-cutting tools needed by both GIS and hydrogeology/geology workflows, p
 ### MCP Profile Selection (v0.3.0+)
 - `cn-geo-bridge mcp` / `--profile core`: Core 8 tools (`detect_geology_table`, `suggest_column_mapping`, `clean_dirty_coords`, `cass_dat_bridge`, `fix_cn_encoding`, `crs_preflight_check`, `inspect_table`, `reproject_coords`).
 - `--profile gis`: Core + GIS/surveying QC tools (`survey_point_qc`, `coord_compare` — 10 tools in v1.1.0).
-- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (`borehole_strata_check`, `pumping_test_check`, `geotech_lab_check` — 11 tools in v1.1.0).
-- `--profile all`: All registered tools (13 tools in v1.1.0).
+- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (`borehole_strata_check`, `pumping_test_check`, `geotech_lab_check` — plus `project_check`, 12 tools in v1.2.0).
+- `--profile all`: All registered tools (14 tools in v1.2.0).
 
 ---
 
@@ -103,3 +103,11 @@ Deterministic physical and geometric rules grounded in standard engineering-geol
 - Read-only input safety gate; all file outputs must go through staged atomic writes to a separate path (`overwrite=False` by default).
 - Concrete Pydantic return models (`output_schema`) + accurate MCP `ToolAnnotations` + bounded MCP detail previews (`detail_limit`).
 - Every core function must have `pytest` unit/regression tests, synthetic desensitized fixture(s) in `sample_data/`, CLI + MCP parity, and documented boundaries in `VALIDATION.md`.
+
+## v1.2.0 Project quality checks
+
+14. `project_check` (hydrogeo/all) joins one collar table to one or more
+explicitly mapped strata, sample interval and water depth tables in a local
+folder. Use exact trimmed IDs and metre depths. Reject ambiguous depth joins.
+Report missing links, continuity, final-depth discrepancies and out-of-range
+observations with file, sheet, row, column and suggested action. Read-only JSON.

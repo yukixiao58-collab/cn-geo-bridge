@@ -1,6 +1,6 @@
 [project]
 name = "cn-geo-bridge"
-version = "1.1.0"
+version = "1.2.0"
 description = "Local MCP server and CLI for Chinese survey point and borehole strata QC, coordinate cleaning, CASS conversion, encoding repair, table inspection and safe reprojection."
 readme = "README.md"
 license = "MIT"

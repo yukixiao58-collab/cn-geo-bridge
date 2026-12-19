@@ -623,3 +623,44 @@ was used. The 8 earlier holdout cases now count as regressions.
   are withheld. Unlabelled units still require manual confirmation.
   Only returned unambiguous fields are scanned. A detail limit of zero is
   not a completeness check. Mapping reads the selected table into memory.
+
+## v1.2.0 project checks (2026-12-19)
+
+Run `uv run pytest -W error tests/test_project.py` and
+`uv run cn-geo-bridge project-check sample_data/project`. The four synthetic
+tables exercise orphan and missing strata, gap, incomplete depth, overrun
+and artesian review. Tests cover duplicate and invalid collars, leading zeros,
+invalid intervals, finite values, tolerance, sheet and CSV locations, folder
+boundaries, CLI counts and MCP truncation. Source bytes must remain unchanged.
+
+Public replay after review, using the pinned v1.1 links above plus Demo1 below.
+Counts are by role. SoilBoring uses its three collar rows twice for water.
+Assays are sample intervals only. No chemistry checks. Hashes were unchanged.
+
+| Project | Collar / strata / samples / water | Errors | Warnings |
+| --- | --- | ---: | ---: |
+| Thalanga | 5277 / 64431 / 81656 / - | 0 | 4557 |
+| GeoDataViz | 250 / 5192 / 5192 / - | 9 | 0 |
+| dh2loop | 132 / 4349 / - / - | 584 | 74 |
+| SoilBoring | 3 / - / 51 / 3 | 0 | 0 |
+| PyGSLIB Demo1 | 29 / - / 1882 / - | 15 | 0 |
+
+Mappings (ID, final depth → detail ID, top, bottom):
+
+- Thalanga HOLE_ID, DEPTH → Drillhole ID, From, To.
+- GeoDataViz Hole_ID, Depth → Hole_ID, From, To.
+- dh2loop CollarID, MaxDepth → CollarID, FromDepth, ToDepth.
+- SoilBoring BoreholeID, TotalDepth_m → BoreholeID, DepthFrom_m, DepthTo_m.
+  Water uses GroundwaterDepth_m with the same ID.
+- New holdout Demo1 [collar](https://raw.githubusercontent.com/opengeostat/pygslib/c26c3bff20c7cc16583c94fb850e17600b9a610d/pygslib/data/Demo1/data/collar.csv)
+  BHID, LENGTH → [assay](https://raw.githubusercontent.com/opengeostat/pygslib/c26c3bff20c7cc16583c94fb850e17600b9a610d/pygslib/data/Demo1/data/assay.csv)
+  BHID, FROM, TO. A separate csv.DictReader + Decimal join checked unique IDs
+  and compared max(FROM, TO) to LENGTH + 0.0001. All 15 overrun row numbers
+  matched and neither check found unknown IDs. Babbitt lacked final depths
+  and was excluded. These comparisons assume common depth units.
+
+The holdout covers ID and interval bounds only. Other findings have no
+independent ground truth. Sparse logging can produce legitimate gaps.
+No accuracy estimate for Chinese production projects. Water coverage is
+limited. No correction of units, trajectory or datum. Use text IDs, cached
+Excel values and unmerged data. One source per role, tables read into memory.

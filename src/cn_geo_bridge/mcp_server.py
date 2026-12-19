@@ -12,6 +12,7 @@ from pydantic import Field, StrictFloat, TypeAdapter
 from .cli import ProfileName, add_profile_argument
 from .hydrogeo import borehole_strata_check as check_strata
 from .hydrogeo import geotech_lab_check as check_geotech
+from .hydrogeo import project
 from .hydrogeo import pumping_test_check as check_pumping
 from .llm import clean_coordinates
 from .models import (
@@ -994,6 +995,29 @@ def suggest_column_mapping(
     )
 
 
+@tool(annotations=READ_ONLY)
+def project_check(
+    project_dir: Annotated[str, Field(description="Local folder containing mapped tables.")],
+    mapping: Annotated[
+        project.Project | None,
+        Field(
+            description="Explicit relative paths and columns. Defaults to project.json in folder."
+        ),
+    ] = None,
+    depth_tolerance: Annotated[
+        StrictFloat, Field(ge=0, description="Depth tolerance in metres.")
+    ] = 1e-4,
+    detail_limit: DetailLimit = 50,
+) -> project.ProjectReport:
+    """Check collar IDs and depths against strata, sample intervals and water depths.
+
+    Confirm metre units and a common reference before use. No file writes.
+    """
+    return project.project_check(
+        project_dir, mapping=mapping, depth_tolerance=depth_tolerance, detail_limit=detail_limit
+    )
+
+
 _CORE = (
     detect_geology_table,
     suggest_column_mapping,
@@ -1005,7 +1029,7 @@ _CORE = (
     reproject_coords,
 )
 _GIS = (survey_point_qc, coord_compare)
-_HYDROGEO = (borehole_strata_check, pumping_test_check, geotech_lab_check)
+_HYDROGEO = (borehole_strata_check, pumping_test_check, geotech_lab_check, project_check)
 _PROFILE_TOOLS = {
     "core": _CORE,
     "gis": (*_CORE, *_GIS),

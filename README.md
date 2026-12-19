@@ -7,7 +7,7 @@
 [![M8ven Score](https://m8ven.ai/badge/mcp/yukixiao58-collab/cn-geo-bridge)](https://m8ven.ai/mcp/yukixiao58-collab/cn-geo-bridge?s=readme)
 
 用于中国测绘与地质数据的本地命令行工具和 MCP 服务。默认无需模型，结果以 JSON 返回。  
-Local CLI and MCP server for Chinese survey, GIS, hydrogeology and engineering-geology data. All thirteen tools work without a model and return JSON reports.
+Local CLI and MCP server for Chinese survey, GIS, hydrogeology and engineering-geology data. All fourteen tools work without a model and return JSON reports.
 
 | MCP | CLI | 功能 / Purpose |
 | --- | --- | --- |
@@ -24,6 +24,31 @@ Local CLI and MCP server for Chinese survey, GIS, hydrogeology and engineering-g
 | `borehole_strata_check` | `borehole-check` | 钻孔分层质检。Check CSV/XLSX intervals, optional collars, final depths and layer elevations. |
 | `pumping_test_check` | `pumping-check` | 抽水/水位试验质检。Check elapsed/datetime monotonicity, drawdown ($H_0-H$ or $D-D_0$), discharge and unit-mix risks. |
 | `geotech_lab_check` | `geotech-check` | 土工试验物理边界质检。Check moisture, Atterberg limits (incl. NP), saturation, void ratio, Gs, densities and sample depth. |
+| `project_check` | `project-check` | 项目多表联检。Join collar, strata, sample intervals and water levels. |
+
+## 项目联检 / Project checks (v1.2.0)
+
+在项目目录中按 [project.json 示例](sample_data/project/project.json) 填写相对路径和列名。孔口表必填，另选至少一种明细表。先确认单位为米、深度基准一致、孔号存为文本。工具不会自动猜测文件角色或改写原表。
+
+```sh
+uv run cn-geo-bridge project-check sample_data/project
+uvx cn-geo-bridge@1.2.0 project-check ./my_project --detail-limit 20
+```
+
+示例返回 4 个错误和 3 个警告。按 `path`、`sheet`、`row_index`、`column` 定位，结合孔号、问题代码和建议复核。CSV 行号按记录计数（含表头和空行），Excel 按工作表行号计数，均从 1 开始。负水位埋深提示核实承压自流或基准。取样只支持有厚度的区间，不支持点样。
+
+Custom mapping example for a single workbook:
+
+```json
+{
+  "collar": {"path":"site.xlsx","sheet":"钻孔","id_col":"孔号","final_col":"终孔深度"},
+  "strata": {"path":"site.xlsx","sheet":"分层","id_col":"孔号","top_col":"层顶","bottom_col":"层底"},
+  "samples": {"path":"site.xlsx","sheet":"取样","id_col":"孔号","top_col":"起深","bottom_col":"止深"},
+  "water": {"path":"site.xlsx","sheet":"水位","id_col":"孔号","depth_col":"埋深"}
+}
+```
+
+Each source accepts `header_row` (1-based), `header_rows` (1–5), CSV `encoding` or XLSX `sheet` (name or zero-based index). Use `project_check(project_dir)` in Python or MCP with a UTF-8 project.json, or supply `mapping` directly (Python uses `Project.model_validate(...)`). Compare only depths in metres on a common axis and datum. Do not compare water elevations or vertical levels to inclined downhole lengths. IDs are trimmed and case-sensitive. Duplicate collars block final-depth joins. The default tolerance is 0.0001 m. CLI prints full JSON by default. MCP returns 50 issues by default, up to 500. Counts cover all findings. Check `warnings` separately for input notes.
 
 ## 表格识别 / Table recognition (v1.1.0)
 
@@ -103,8 +128,8 @@ An explicit flag on either launcher overrides `CN_GEO_MCP_PROFILE`. Use one prof
 | --- | ---: | --- |
 | `core` | 8 | Default, first eight tools above |
 | `gis` | 10 | Core plus `survey_point_qc` and `coord_compare` |
-| `hydrogeo` | 11 | Core plus `borehole_strata_check`, `pumping_test_check` and `geotech_lab_check` |
-| `all` | 13 | Core plus all GIS and hydrogeology QC tools |
+| `hydrogeo` | 12 | Core plus `borehole_strata_check`, `pumping_test_check` and `geotech_lab_check` plus `project_check` |
+| `all` | 14 | Core plus all GIS and hydrogeology QC tools |
 
 ```sh
 uv run cn-geo-bridge mcp --profile gis
@@ -122,7 +147,7 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["cn-geo-bridge@1.1.0", "mcp", "--profile", "all"]
+      "args": ["cn-geo-bridge@1.2.0", "mcp", "--profile", "all"]
     }
   }
 }
@@ -131,10 +156,10 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
 也可以在命令行直接零安装体验 / Try the CLI directly. Replace the sample path with a local table if running outside the checkout.
 
 ```sh
-uvx cn-geo-bridge@1.1.0 inspect-table sample_data/lizheng_geotech_sample.xlsx
-uvx cn-geo-bridge@1.1.0 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
-uvx cn-geo-bridge@1.1.0 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
-uvx cn-geo-bridge@1.1.0 geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
+uvx cn-geo-bridge@1.2.0 inspect-table sample_data/lizheng_geotech_sample.xlsx
+uvx cn-geo-bridge@1.2.0 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
+uvx cn-geo-bridge@1.2.0 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
+uvx cn-geo-bridge@1.2.0 geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
 uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 ```
 
@@ -183,7 +208,7 @@ MCP 参数示例 / Example arguments for `reproject_coords` using pairs (up to 5
 ```
 
 十一个工具都提供安全提示和结构化输出模式。表格检查和坐标预检只读，五个质检工具默认只读（提供输出路径时另存新文件）。单表命令支持 `--header-row` / `--header-rows`（1–5），双表命令提供带前缀的表头参数（`--strata-header-row`、`--collar-header-row`、`--baseline-header-row`、`--new-header-row`）。探查与质检工具还支持 `--fill-merged-data` 展开 Excel 数据区纵向合并单元格（绝不把表头值传播到数据行，未合并空单元格仍保留为空）。仅坐标清洗可选调用模型。<br>
-All thirteen tools publish MCP safety annotations and typed JSON output schemas. Inspection and preflight are read-only. All five QC tools are read-only when `output_path` is omitted and support optional flagged local exports (with optional XLSX cell highlighting). Single-table commands support `--header-row` / `--header-rows` (1–5), while dual-table commands (`borehole-check`, `coord-compare`, and `geotech-check --collar`) expose prefixed header options (`--strata-header-row`, `--collar-header-row`, `--baseline-header-row`, `--new-header-row`). Inspection and QC tools also support opt-in `fill_merged_data` to propagate explicit Excel merged data cells (never propagating merges that cross the header boundary, and keeping unmerged blanks empty). `geotech_lab_check` requires explicit `ratio_unit` (`percent` or `fraction`) whenever moisture, Atterberg limit or saturation columns are mapped. Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
+All fourteen tools publish MCP safety annotations and typed JSON output schemas. Inspection and preflight are read-only. Five other QC tools are read-only when `output_path` is omitted and support optional flagged local exports (with optional XLSX cell highlighting). Single-table commands support `--header-row` / `--header-rows` (1–5), while dual-table commands (`borehole-check`, `coord-compare`, and `geotech-check --collar`) expose prefixed header options (`--strata-header-row`, `--collar-header-row`, `--baseline-header-row`, `--new-header-row`). Inspection and QC tools also support opt-in `fill_merged_data` to propagate explicit Excel merged data cells (never propagating merges that cross the header boundary, and keeping unmerged blanks empty). `geotech_lab_check` requires explicit `ratio_unit` (`percent` or `fraction`) whenever moisture, Atterberg limit or saturation columns are mapped. Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
 
 ## 可选本地转写 / Optional local transcription
 

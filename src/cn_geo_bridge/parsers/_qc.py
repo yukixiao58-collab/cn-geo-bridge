@@ -218,11 +218,12 @@ def read_table(
     header_row: int = 1,
     header_rows: int = 1,
     fill_merged_data: bool = False,
+    keep_blank_csv: bool = False,
 ) -> Table:
     """Read a one-based header band, padding short records and rejecting excess fields.
 
     Defaults preserve literal labels and the streaming Excel reader. Custom
-    headers combine up to five rows. Blank CSV records are excluded. Excel
+    headers combine up to five rows. Blank CSV records are excluded by default. Excel
     retains blank records between populated rows for stable issue indices.
     Only explicit Excel merges can propagate values into data cells.
     """
@@ -232,7 +233,7 @@ def read_table(
     if suffix == ".csv":
         reader = csv.reader(StringIO(read_text(path, encoding, warnings), newline=""), strict=True)
         header = _csv_header(reader, header_row, header_rows)
-        rows = [tuple(row) for row in reader if any(map(text, row))]
+        rows = [tuple(row) for row in reader if keep_blank_csv or any(map(text, row))]
     elif suffix == ".xlsx":
         stream = default_header and not fill_merged_data
         book = openpyxl.load_workbook(path, read_only=stream, data_only=True)

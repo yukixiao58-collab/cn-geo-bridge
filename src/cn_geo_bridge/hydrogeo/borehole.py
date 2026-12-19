@@ -187,7 +187,7 @@ def _continuity(
             deepest.row,
             bh,
             "incomplete_final_depth",
-            f"Strata end at {deepest.bottom:g} m before final depth {final:g} m.",
+            f"Strata end at {deepest.bottom} m before final depth {final} m.",
             "warning",
         )
 

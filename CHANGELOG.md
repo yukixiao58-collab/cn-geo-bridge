@@ -3,6 +3,15 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [1.2.0] - 2026-12-19
+
+### Added
+
+- 项目多表联检，支持孔口、地层、取样区间和地下水埋深，输出可定位的整改清单。
+- Read-only `project-check` CLI and `project_check` Python/MCP tool for
+  explicitly mapped CSV/XLSX projects. Includes a four-table sample.
+- Hydrogeo now exposes 12 tools and all exposes 14. Core and GIS are unchanged.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added

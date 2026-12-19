@@ -1,0 +1,14 @@
+{
+  "collar": {
+    "path": "collar.csv"
+  },
+  "strata": {
+    "path": "strata.csv"
+  },
+  "samples": {
+    "path": "samples.csv"
+  },
+  "water": {
+    "path": "water.csv"
+  }
+}

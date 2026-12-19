@@ -254,6 +254,7 @@ def test_mcp_metadata(profile) -> None:
             (False, True, False, False),
             [McpPumpingTestQcReport],
         )
+        expected["project_check"] = ((True, False, True, False), [mcp_server.project.ProjectReport])
         expected["geotech_lab_check"] = (
             (False, True, False, False),
             [McpGeotechLabQcReport],
@@ -262,7 +263,7 @@ def test_mcp_metadata(profile) -> None:
     async def inspect() -> None:
         async with Client(mcp_server.create_mcp_server(profile)) as client:
             tools = await client.list_tools()
-            assert len(tools) == {"core": 8, "gis": 10, "hydrogeo": 11, "all": 13}[profile]
+            assert len(tools) == {"core": 8, "gis": 10, "hydrogeo": 12, "all": 14}[profile]
             assert {tool.name for tool in tools} == expected.keys()
             for tool in tools:
                 flags, models = expected[tool.name]

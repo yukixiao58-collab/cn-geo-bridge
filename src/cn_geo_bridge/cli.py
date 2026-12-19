@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import Literal, get_args
 
 from .hydrogeo import borehole_strata_check, geotech_lab_check, pumping_test_check
+from .hydrogeo.project import project_check
 from .llm import LLMConfig, clean_coordinates
 from .parsers import inspect_table
 from .parsers.cass import cass_dat_bridge
@@ -44,6 +45,10 @@ def add_profile_argument(parser: argparse.ArgumentParser) -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cn-geo-bridge", description="Local survey data tools")
     commands = parser.add_subparsers(dest="command", required=True)
+    qc = commands.add_parser("project-check", help="Join local tables using project.json")
+    qc.add_argument("project_dir")
+    qc.add_argument("--depth-tolerance", type=float, default=1e-4)
+    qc.add_argument("--detail-limit", type=int)
     clean = commands.add_parser("clean-coords", help="Parse --raw or clean a CSV/XLSX file")
     clean.add_argument("input_path", nargs="?")
     clean.add_argument("output_path", nargs="?")
@@ -337,7 +342,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             mcp_server.run_server(options["profile"])
             return 0
-        if command == "clean-coords":
+        if command == "project-check":
+            report = project_check(**options)
+        elif command == "clean-coords":
             base_url = options.pop("llm_base_url")
             api_key = options.pop("llm_api_key")
             model = options.pop("llm_model")
