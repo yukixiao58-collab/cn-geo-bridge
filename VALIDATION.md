@@ -526,3 +526,100 @@ the CLI, and removed after verification:
   Pydantic `output_schema` definitions.
 - All original inputs remain strictly read-only; all file writes stage
   atomically to separate destinations (`overwrite=False` by default).
+
+## 1.1.0 – table recognition
+
+Run `uv run pytest tests/test_recognition.py` offline. The two read-only tools
+use the first 15 CSV records or worksheet rows to prefer the earliest recognized
+layout, falling back to distinct matching labels. An optional unit row needs
+two unit tokens or one parenthesized unit. Use explicit header_row and
+header_rows (1–5) for other layouts. Only header names determine type.
+CSV decoding reads the whole file. Multi-row XLSX uses the full merge-aware
+reader. No model, filename classifier, CRS guess or QC execution is involved.
+Unknown and ambiguous fields require review. The field limit defaults to 50.
+Unit suffixes are hints only. An interval table with just a hole ID and two
+depths is treated as strata. Chemistry indicators can suppress mixed tables.
+
+Offline cases include `sample_data/recognition_ambiguous.csv`, Chinese
+Lizheng-style synthetic tables, merged unit rows, GBK, duplicate names,
+CLI/MCP parity and derived chemistry/survey headers. Profile counts are
+core 8, GIS 10, hydrogeo 11 and all 13.
+
+### Public header backtest, 2026-12-19
+
+The first nine development files informed the aliases. Nine more were
+added for regression checks (6/9 initially matched). After tuning these
+18 matched. Two further repositories were held back until that point.
+Their first run matched 5/8, including 3/4 supported tables and 2/4
+out-of-scope tables. The two assays with lithology or Li/Sr were false
+positives. ROCK_CODE was missed. After adding the chemistry guard and rock
+code alias all 26 matched on replay. This is a regression score, not an
+independent estimate. Examples include synthetic data and repeated layouts.
+No external Chinese production workbook was validated.
+
+Each link pins a source revision. Download to a fresh folder, run
+`uv run cn-geo-bridge suggest-column-mapping PATH` on the default sheet
+and compare table_type. Labels are manual by dataset role. Downhole
+orientation, assay and composite tables should return unknown. QC counts
+show selected mappings accepted by existing checkers, not verified values.
+Pumping uses depth_to_water. Soil samples use percent and sample_id_col=None.
+Ambiguous lithology is omitted. Third-party files stay outside the repository.
+
+| Group | File | Expected | First | Replay | QC rows |
+| --- | --- | --- | --- | --- | ---: |
+| development | [soil_boring_boreholes.csv](https://raw.githubusercontent.com/Ariastiadi/SoilBoring/59579c7ef38a9ae48ba758c227bbeba28954da12/archive/template/soil_boring_boreholes.csv) | collar | collar | collar | — |
+| development | [soil_boring_samples.csv](https://raw.githubusercontent.com/Ariastiadi/SoilBoring/59579c7ef38a9ae48ba758c227bbeba28954da12/archive/template/soil_boring_samples.csv) | geotech | geotech | geotech | 51 |
+| development | [ThalangaML_Assays.csv](https://raw.githubusercontent.com/Loop3D/LoopResources/6455a65184c327314e841bc480618753a53b835f/examples/thalanga/ThalangaML_Assays.csv) | unknown | unknown | unknown | — |
+| development | [ThalangaML_Geology.csv](https://raw.githubusercontent.com/Loop3D/LoopResources/6455a65184c327314e841bc480618753a53b835f/examples/thalanga/ThalangaML_Geology.csv) | strata | strata | strata | 64431 |
+| development | [ThalangaML_collar.csv](https://raw.githubusercontent.com/Loop3D/LoopResources/6455a65184c327314e841bc480618753a53b835f/examples/thalanga/ThalangaML_collar.csv) | collar | unknown | collar | — |
+| development | [ThalangaML_survey.csv](https://raw.githubusercontent.com/Loop3D/LoopResources/6455a65184c327314e841bc480618753a53b835f/examples/thalanga/ThalangaML_survey.csv) | unknown | unknown | unknown | — |
+| development | [DB_Collar_Export.csv](https://raw.githubusercontent.com/Loop3D/dh2loop/f5a7ce19acb33a2fc37ae1fbfe10b4ef3b3d5ffd/data/export/DB_Collar_Export.csv) | collar | collar | collar | — |
+| development | [DB_Lithology_Export.csv](https://raw.githubusercontent.com/Loop3D/dh2loop/f5a7ce19acb33a2fc37ae1fbfe10b4ef3b3d5ffd/data/export/DB_Lithology_Export.csv) | strata | strata | strata | 4349 |
+| development | [DB_Survey_Export.csv](https://raw.githubusercontent.com/Loop3D/dh2loop/f5a7ce19acb33a2fc37ae1fbfe10b4ef3b3d5ffd/data/export/DB_Survey_Export.csv) | unknown | unknown | unknown | — |
+| development | [collars.csv](https://raw.githubusercontent.com/Matt-Mendes-ai/geostrix/9222aad37099dc3bbd796dd9c143a1f14dc432ee/sample_data/collars.csv) | collar | survey | collar | — |
+| development | [assay.csv](https://raw.githubusercontent.com/medkhinit-collab/GeoDataViz/74ab81d971dc2d17f9e78cf5eec530cba1666121/assay.csv) | unknown | strata | unknown | — |
+| development | [collar.csv](https://raw.githubusercontent.com/medkhinit-collab/GeoDataViz/74ab81d971dc2d17f9e78cf5eec530cba1666121/collar.csv) | collar | collar | collar | — |
+| development | [lithology.csv](https://raw.githubusercontent.com/medkhinit-collab/GeoDataViz/74ab81d971dc2d17f9e78cf5eec530cba1666121/lithology.csv) | strata | strata | strata | 5192 |
+| development | [survey.csv](https://raw.githubusercontent.com/medkhinit-collab/GeoDataViz/74ab81d971dc2d17f9e78cf5eec530cba1666121/survey.csv) | unknown | unknown | unknown | — |
+| development | [boreholeforensicspumpingtest.xlsx](https://raw.githubusercontent.com/openwashdata/boreholeforensicspumpingtest/fc1ea95987bcf4175c3ef65e9f54179162efdf42/inst/extdata/boreholeforensicspumpingtest.xlsx) | pumping | pumping | pumping | — |
+| development | [constant_rate.csv](https://raw.githubusercontent.com/plosi/pumping-test/4440ae1bdb261127c5c94cb65ed2fbc6f85dacfd/data/constant_rate.csv) | pumping | pumping | pumping | 79 |
+| development | [recovery.csv](https://raw.githubusercontent.com/plosi/pumping-test/4440ae1bdb261127c5c94cb65ed2fbc6f85dacfd/data/recovery.csv) | pumping | pumping | pumping | 123 |
+| development | [step_drawdown.csv](https://raw.githubusercontent.com/plosi/pumping-test/4440ae1bdb261127c5c94cb65ed2fbc6f85dacfd/data/step_drawdown.csv) | pumping | pumping | pumping | 233 |
+| holdout | [Ted-Lasso_assay.csv](https://raw.githubusercontent.com/Ted-Lasso/kwabre-gold-project/09ded6284215193bd684c6f8a823609f8eeea69f/assay.csv) | unknown | strata | unknown | — |
+| holdout | [Ted-Lasso_collar.csv](https://raw.githubusercontent.com/Ted-Lasso/kwabre-gold-project/09ded6284215193bd684c6f8a823609f8eeea69f/collar.csv) | collar | collar | collar | — |
+| holdout | [Ted-Lasso_composites.csv](https://raw.githubusercontent.com/Ted-Lasso/kwabre-gold-project/09ded6284215193bd684c6f8a823609f8eeea69f/composites.csv) | unknown | unknown | unknown | — |
+| holdout | [Ted-Lasso_lithology.csv](https://raw.githubusercontent.com/Ted-Lasso/kwabre-gold-project/09ded6284215193bd684c6f8a823609f8eeea69f/lithology.csv) | strata | strata | strata | — |
+| holdout | [YASHUJOSHI_assay.csv](https://raw.githubusercontent.com/YASHUJOSHI/geovector-3d-mcp/9b874bfb9e545e2f69ee39f0618fe34d21fd6005/data/benchmark_stuck_block/assay.csv) | unknown | geotech | unknown | — |
+| holdout | [YASHUJOSHI_collar.csv](https://raw.githubusercontent.com/YASHUJOSHI/geovector-3d-mcp/9b874bfb9e545e2f69ee39f0618fe34d21fd6005/data/benchmark_stuck_block/collar.csv) | collar | collar | collar | — |
+| holdout | [YASHUJOSHI_lithology.csv](https://raw.githubusercontent.com/YASHUJOSHI/geovector-3d-mcp/9b874bfb9e545e2f69ee39f0618fe34d21fd6005/data/benchmark_stuck_block/lithology.csv) | strata | unknown | strata | — |
+| holdout | [YASHUJOSHI_survey.csv](https://raw.githubusercontent.com/YASHUJOSHI/geovector-3d-mcp/9b874bfb9e545e2f69ee39f0618fe34d21fd6005/data/benchmark_stuck_block/survey.csv) | unknown | unknown | unknown | — |
+
+
+### Post-review replay of the same 26 files
+
+The pre-review table above retains the earlier run. All original hashes were
+checked before and after replay. Both API entry points matched the 26 expected
+labels (17 supported, 9 unknown). No fresh holdout or Chinese production data
+was used. The 8 earlier holdout cases now count as regressions.
+
+- The 17 supported tables yielded 65 nonempty field suggestions (6 partially
+  missing), 4 ambiguous parameters and 2 blocked columns. Nonempty does not
+  imply correct units, valid numbers or a verified semantic match.
+- The openwashdata XLSX declares A1 only. Reading actual sheet cells found
+  203 records, all missing time and level. Both suggestions were blocked.
+  The standalone geostrix collar had no matching strata file.
+- Nine read-only QC calls covered 15 files and 80,827 input rows including
+  six collar tables. Five strata/collar pairs used the same source project
+  (Thalanga, dh2loop, GeoDataViz, Kwabre and GeoVector). For dh2loop the
+  shared CollarID was selected manually, leaving ambiguous XY and lithology
+  unmapped. SoilBoring used its matching collar for depth checks with
+  sample_id_col=None and percent. The three plosi tables used depth_to_water.
+  QC reported 595 errors and 8,566 warnings, not independently adjudicated.
+- Tests include artificially short XLSX heights and widths, retained records
+  after the header, ambiguous E/N and Li/Sr, mixed scales, and
+  `sample_data/recognition_missing.csv`. Blank and missing markers count as
+  missing, zero counts as present. A missing fraction of at least 0.5
+  prompts review. Fully missing columns and incompatible recognized units
+  are withheld. Unlabelled units still require manual confirmation.
+  Only returned unambiguous fields are scanned. A detail limit of zero is
+  not a completeness check. Mapping reads the selected table into memory.

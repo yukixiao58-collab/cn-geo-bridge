@@ -226,7 +226,11 @@ def test_excel_fallback_and_same_file_guard(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("profile", ["core", "gis", "hydrogeo", "all"])
 def test_mcp_metadata(profile) -> None:
+    from cn_geo_bridge.parsers.recognition import Detection, MappingReport
+
     expected = {
+        "detect_geology_table": ((True, False, True, False), [Detection]),
+        "suggest_column_mapping": ((True, False, True, False), [MappingReport]),
         "clean_dirty_coords": ((False, True, False, True), [CoordParseResult, McpCsvCleanReport]),
         "cass_dat_bridge": ((False, True, False, False), [McpCassBridgeReport]),
         "fix_cn_encoding": ((False, True, False, False), [EncodingFixReport]),
@@ -258,7 +262,7 @@ def test_mcp_metadata(profile) -> None:
     async def inspect() -> None:
         async with Client(mcp_server.create_mcp_server(profile)) as client:
             tools = await client.list_tools()
-            assert len(tools) == {"core": 6, "gis": 8, "hydrogeo": 9, "all": 11}[profile]
+            assert len(tools) == {"core": 8, "gis": 10, "hydrogeo": 11, "all": 13}[profile]
             assert {tool.name for tool in tools} == expected.keys()
             for tool in tools:
                 flags, models = expected[tool.name]
@@ -322,6 +326,8 @@ def test_mcp(tmp_path):
     async def exercise():
         async with Client(mcp_server.mcp) as client:
             assert {tool.name for tool in await client.list_tools()} == {
+                "detect_geology_table",
+                "suggest_column_mapping",
                 "clean_dirty_coords",
                 "cass_dat_bridge",
                 "fix_cn_encoding",

@@ -29,7 +29,7 @@ from .models import (
     ReprojectFileReport,
     TableInspectReport,
 )
-from .parsers import cass, encoding
+from .parsers import cass, encoding, recognition
 from .parsers import inspect as inspection
 from .validators import coord_compare as compare_coords
 from .validators import crs as crs_checks
@@ -944,7 +944,59 @@ def geotech_lab_check(
     )
 
 
+@tool(annotations=READ_ONLY)
+def detect_geology_table(
+    input_path: Annotated[str, Field(description="Local CSV or XLSX path.")],
+    sheet_name: SheetName = 0,
+    source_encoding: Annotated[str | None, Field(description="Optional CSV codec.")] = None,
+    header_row: Annotated[
+        int | None, Field(ge=1, description="First header row, or scan first 15 records.")
+    ] = None,
+    header_rows: Annotated[
+        int | None, Field(ge=1, le=5, description="Header height, or detect optional unit row.")
+    ] = None,
+    detail_limit: DetailLimit = 50,
+) -> recognition.Detection:
+    """Identify a collar, strata, geotech, pumping or survey table from headers."""
+    return recognition.detect_geology_table(
+        input_path,
+        sheet_name=sheet_name,
+        source_encoding=source_encoding,
+        header_row=header_row,
+        header_rows=header_rows,
+        detail_limit=detail_limit,
+    )
+
+
+@tool(annotations=READ_ONLY)
+def suggest_column_mapping(
+    input_path: Annotated[str, Field(description="Local CSV or XLSX path.")],
+    sheet_name: SheetName = 0,
+    source_encoding: Annotated[str | None, Field(description="Optional CSV codec.")] = None,
+    header_row: Annotated[
+        int | None, Field(ge=1, description="First header row, or scan first 15 records.")
+    ] = None,
+    header_rows: Annotated[
+        int | None, Field(ge=1, le=5, description="Header height, or detect optional unit row.")
+    ] = None,
+    detail_limit: DetailLimit = 50,
+) -> recognition.MappingReport:
+    """Scan suggested columns for missing values and incompatible units.
+
+    Resolve blocked, ambiguous and omitted fields before use. No QC runs."""
+    return recognition.suggest_column_mapping(
+        input_path,
+        sheet_name=sheet_name,
+        source_encoding=source_encoding,
+        header_row=header_row,
+        header_rows=header_rows,
+        detail_limit=detail_limit,
+    )
+
+
 _CORE = (
+    detect_geology_table,
+    suggest_column_mapping,
     clean_dirty_coords,
     cass_dat_bridge,
     fix_cn_encoding,

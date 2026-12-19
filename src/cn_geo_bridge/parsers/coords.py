@@ -13,7 +13,15 @@ import openpyxl
 
 from ..models import CoordParseResult, CsvCleanReport, CsvCleanRow
 from ._output import check_target, staged_output
-from ._qc import _csv_header, _merged_table, _worksheet, read_text, text, validate_header_args
+from ._qc import (
+    _csv_header,
+    _merged_table,
+    _worksheet,
+    read_text,
+    text,
+    validate_header_args,
+    worksheet_rows,
+)
 
 _LABELS = {"东经": "E", "西经": "W", "北纬": "N", "南纬": "S"}
 _SYMBOLS = str.maketrans(
@@ -249,7 +257,9 @@ def clean_coords_excel(
         sheet = book[_worksheet(book, sheet_name)]
         title = sheet.title
         if default_header:
-            values = list(sheet.iter_rows(values_only=True))
+            values = list(worksheet_rows(sheet))
+            width = max(map(len, values), default=0)
+            values = [row + (None,) * (width - len(row)) for row in values]
             header = [_cell_text(cell) for cell in values.pop(0)] if values else []
             while (
                 header

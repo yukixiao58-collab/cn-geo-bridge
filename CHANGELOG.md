@@ -3,6 +3,29 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [1.1.0] - 2026-12-19
+
+### Added
+
+- Detect collar, strata, geotechnical lab, pumping and survey tables from Chinese
+  or English CSV/XLSX headers with `detect_geology_table` (`detect-geology-table`).
+- Use `suggest_column_mapping` (`suggest-column-mapping`) to review QC fields,
+  missing rates and unit hints. Ambiguous columns, empty fields and recognized
+  incompatible units are withheld. Neither tool runs QC or contacts a model.
+- Both tools are in every MCP profile. Tool counts are now 8 for core, 10 for
+  GIS, 11 for hydrogeo and 13 for all.
+
+### Fixed
+
+- Read actual XLSX cells when worksheet dimensions understate the row or
+  column count. Preserve early data rows when detecting headers and unit rows.
+
+### Validation
+
+- Replayed 26 public tables and ran nine QC calls across 15 files covering
+  80,827 input records. These are regression cases. Review suggested mappings
+  and units before using them on a new project.
+
 ## [1.0.1] - 2026-12-18
 
 ### Fixed
@@ -161,6 +184,7 @@ JSON output schemas across all four domain profiles (`core`: 6, `gis`: 8,
   - FastMCP stdio server (`cn-geo-bridge-mcp`) and `argparse` CLI (`cn-geo-bridge`).
   - Desensitized synthetic sample files in `sample_data/`, 191 `pytest` tests (`-W error`), `ruff` linting, GitHub Actions CI (Ubuntu & Windows, Python 3.11 & 3.12), PyPI Trusted Publishing workflow, MIT License, and bilingual Chinese + English documentation (`README.md`, `VALIDATION.md`).
 
+[1.1.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v1.1.0
 [1.0.1]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v1.0.1
 [1.0.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v1.0.0
 [0.6.0]: https://github.com/yukixiao58-collab/cn-geo-bridge/releases/tag/v0.6.0

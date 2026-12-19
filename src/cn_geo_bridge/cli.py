@@ -12,6 +12,7 @@ from .llm import LLMConfig, clean_coordinates
 from .parsers import inspect_table
 from .parsers.cass import cass_dat_bridge
 from .parsers.encoding import fix_cn_encoding
+from .parsers.recognition import detect_geology_table, suggest_column_mapping
 from .validators import (
     coord_compare,
     crs_preflight_check_file,
@@ -86,6 +87,19 @@ def _parser() -> argparse.ArgumentParser:
     inspect.add_argument("--preview-rows", type=int, default=5, help="Preview 0 to 50 rows")
     inspect.add_argument("--source-encoding")
     inspect.add_argument("--layer")
+
+    for name in ("detect-geology-table", "suggest-column-mapping"):
+        recognition = commands.add_parser(
+            name, help="Recognize one CSV/XLSX header without running QC"
+        )
+        recognition.add_argument("input_path")
+        recognition.add_argument(
+            "--sheet", dest="sheet_name", default=0, type=lambda s: int(s) if s.isdecimal() else s
+        )
+        recognition.add_argument("--source-encoding")
+        recognition.add_argument("--header-row", type=int)
+        recognition.add_argument("--header-rows", type=int)
+        recognition.add_argument("--detail-limit", type=int, default=50)
 
     project = commands.add_parser("reproject", help="Reproject CSV, XLSX or GPKG after CRS checks")
     project.add_argument("input_path")
@@ -338,6 +352,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             report = cass_dat_bridge(**options)
         elif command == "fix-encoding":
             report = fix_cn_encoding(**options)
+        elif command == "detect-geology-table":
+            report = detect_geology_table(**options)
+        elif command == "suggest-column-mapping":
+            report = suggest_column_mapping(**options)
         elif command == "inspect-table":
             report = inspect_table(**options)
         elif command == "reproject":

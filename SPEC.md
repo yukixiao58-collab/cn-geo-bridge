@@ -37,10 +37,10 @@ Two cross-cutting tools needed by both GIS and hydrogeology/geology workflows, p
    - Strictly block unverified CRS assumptions and Beijing54/Xi'an80 7-parameter transforms.
 
 ### MCP Profile Selection (v0.3.0+)
-- `cn-geo-bridge mcp` / `--profile core`: Core 6 tools (`clean_dirty_coords`, `cass_dat_bridge`, `fix_cn_encoding`, `crs_preflight_check`, `inspect_table`, `reproject_coords`).
-- `--profile gis`: Core + GIS/surveying QC tools (`survey_point_qc`, `coord_compare` — 8 tools in v0.5.0).
-- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (`borehole_strata_check`, `pumping_test_check`, `geotech_lab_check` — 9 tools in v0.5.0).
-- `--profile all`: All registered tools (11 tools in v0.5.0).
+- `cn-geo-bridge mcp` / `--profile core`: Core 8 tools (`detect_geology_table`, `suggest_column_mapping`, `clean_dirty_coords`, `cass_dat_bridge`, `fix_cn_encoding`, `crs_preflight_check`, `inspect_table`, `reproject_coords`).
+- `--profile gis`: Core + GIS/surveying QC tools (`survey_point_qc`, `coord_compare` — 10 tools in v1.1.0).
+- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (`borehole_strata_check`, `pumping_test_check`, `geotech_lab_check` — 11 tools in v1.1.0).
+- `--profile all`: All registered tools (13 tools in v1.1.0).
 
 ---
 
@@ -80,6 +80,11 @@ Deterministic physical and geometric rules grounded in standard engineering-geol
       - Flag negative moisture, $w_P \ge w_L$, $I_P$/$I_L$ inconsistencies, saturation outside $[0, 100\% + \text{tol}]$, non-positive void ratio/specific gravity/density, $\rho_d > \rho$, sample depth errors/exceeding borehole final depth, plus warnings for extreme-but-possible values and three-phase/density-moisture discrepancies.
 
 ---
+
+## v1.1.0 read-only table recognition
+- Detect one local CSV or selected XLSX sheet from Chinese/English headers. Support collar, strata, lab, pumping, survey and unknown. Report conflicting evidence instead of choosing a type silently.
+- Check suggested fields against actual records, reporting missing fractions and withholding empty or incompatible fields. Ignore stale XLSX dimensions.
+- Suggest existing QC column parameters, explicit unit hints and confirmations. Scan the first 15 records for a header or accept explicit header bands. Do not infer CRS, execute checks, write files, or contact a model.
 
 ## Out of Scope (DO NOT BUILD)
 - Do NOT rebuild a generic QGIS/GDAL controller or desktop GIS GUI.

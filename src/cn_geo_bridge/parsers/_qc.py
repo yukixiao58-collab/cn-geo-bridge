@@ -12,6 +12,7 @@ from typing import Literal
 
 import openpyxl
 from openpyxl.styles import PatternFill
+from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet.worksheet import Worksheet
 
 from ..models import QcIssue
@@ -102,6 +103,15 @@ def _csv_header(reader: Iterator[list[str]], header_row: int, header_rows: int) 
         if next(reader, None) is None:
             return []
     return _combine_headers(islice(reader, header_rows))
+
+
+def worksheet_rows(
+    ws: ReadOnlyWorksheet, *, first: int = 1, last: int | None = None
+) -> Iterator[tuple[object, ...]]:
+    """Ignore stale XLSX dimensions and normalize empty rows emitted as lists."""
+    ws.reset_dimensions()
+    for row in ws.iter_rows(min_row=first, max_row=last, values_only=True):
+        yield tuple(row)
 
 
 def _worksheet(book: openpyxl.Workbook, sheet_name: str | int) -> str:
@@ -236,9 +246,11 @@ def read_table(
                     fill_merged_data=fill_merged_data,
                     warnings=warnings,
                 )
-            values = ws.iter_rows(values_only=True)
+            values = worksheet_rows(ws)
             header = ["" if value is None else str(value) for value in next(values, ())]
             rows = list(values)
+            width = max(len(header), max(map(len, rows), default=0))
+            header.extend([""] * (width - len(header)))
             while rows and not any(map(text, rows[-1])):
                 rows.pop()
         finally:

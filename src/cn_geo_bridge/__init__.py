@@ -31,6 +31,7 @@ from .parsers.cass import (
     read_cass_dat,
 )
 from .parsers.encoding import detect_chinese_encoding, fix_cn_encoding
+from .parsers.recognition import detect_geology_table, suggest_column_mapping
 from .validators import (
     coord_compare,
     crs_preflight_check,
@@ -42,6 +43,8 @@ from .validators import (
 )
 
 __all__ = [
+    "detect_geology_table",
+    "suggest_column_mapping",
     "coord_compare",
     "CoordCompareReport",
     "pumping_test_check",

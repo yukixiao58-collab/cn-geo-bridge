@@ -15,7 +15,13 @@ from pyproj import CRS, Transformer
 from pyproj.exceptions import CRSError
 
 from ..models import CrsPreflightReport
-from ..parsers._qc import _csv_header, _merged_table, _worksheet, validate_header_args
+from ..parsers._qc import (
+    _csv_header,
+    _merged_table,
+    _worksheet,
+    validate_header_args,
+    worksheet_rows,
+)
 from ..parsers.cass import read_cass_dat
 
 _WEB_MAPS = (
@@ -294,7 +300,7 @@ def _xlsx_table(
         coords = []
         with ExitStack() as stack:
             if default_header:
-                rows = stack.enter_context(closing(sheet.iter_rows(values_only=True)))
+                rows = stack.enter_context(closing(worksheet_rows(sheet)))
                 header = next(rows, ())
             else:
                 table = _merged_table(sheet, header_row, header_rows)

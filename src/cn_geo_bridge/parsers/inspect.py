@@ -25,6 +25,7 @@ from ._qc import (
     text,
     validate_header_args,
     warn_unused_merge_flag,
+    worksheet_rows,
 )
 from .cass import read_cass_dat
 from .encoding import _detect_source, _sidecar
@@ -320,8 +321,9 @@ def inspect_table(
                     "fill_merged_data=true to propagate merged anchor values."
                 )
             if stream:
-                values = ws.iter_rows(values_only=True)
-                header = next(values, ())
+                raw_rows = worksheet_rows(ws)
+                header = next(raw_rows, ())
+                values = (row + (None,) * (len(header) - len(row)) for row in raw_rows)
             else:
                 table = _merged_table(
                     ws,
