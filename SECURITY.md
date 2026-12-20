@@ -2,16 +2,18 @@
 
 ## Local processing
 
-The CLI and stdio MCP server process local survey files on your machine by
-default. All four tools work without a model. Coordinate arithmetic, validation
-and file parsing run locally in Python. Initial package installation can
-require network access.
+The CLI and stdio MCP server process local survey and geology files on your
+machine by default. All sixteen tools work without a model. Coordinate
+arithmetic, validation, table discovery and file parsing run locally in Python.
+Initial package installation can require network access.
 
 Your MCP client receives tool arguments and results. Reports can contain
 paths, point IDs, coordinates, rejected lines and CRS metadata. A client may
 forward these to its own model or logs. For confidential work, check the
-client's data policy or run the CLI locally. A preview limit reduces the
-number of records returned but does not redact them.
+client's data policy, use `inspect_table(..., include_samples=false)` or
+`discover_geology_project` (which never return cell sample values), or run the
+CLI locally. A preview limit reduces the number of records returned but does
+not redact them unless `include_samples=false`.
 
 ## Optional transcription
 

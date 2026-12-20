@@ -16,6 +16,7 @@ from ._qc import (
     _combine_headers,
     _merged_table,
     _worksheet,
+    check_csv_quotes,
     read_table,
     read_text,
     text,
@@ -28,10 +29,13 @@ Kind = Literal["collar", "strata", "geotech", "pumping", "survey", "unknown"]
 
 class Detection(BaseModel):
     table_type: Kind
+    candidate_roles: list[str] = Field(default_factory=list)
     header_row: int
     header_rows: int
     active_sheet: str | None
     recommended_tool: str | None
+    available_in_profile: bool | None = None
+    required_profiles: list[str] = Field(default_factory=list)
     evidence: list[str]
     warnings: list[str]
 
@@ -45,6 +49,8 @@ class MappingReport(Detection):
     checked_rows: int = 0
     missing_rates: dict[str, float] = Field(default_factory=dict)
     blocked: dict[str, str] = Field(default_factory=dict)
+    suggested_params: dict[str, object] = Field(default_factory=dict)
+    missing_required_inputs: list[str] = Field(default_factory=list)
 
 
 # A field is recognized only by an exact normalized alias, never a substring.
@@ -108,9 +114,16 @@ _TOOLS = {
     "collar": "borehole_strata_check",
     "survey": "survey_point_qc",
 }
+_TOOL_PROFILES: dict[str, tuple[str, ...]] = {
+    "geotech_lab_check": ("hydrogeo", "all"),
+    "pumping_test_check": ("hydrogeo", "all"),
+    "borehole_strata_check": ("hydrogeo", "all"),
+    "survey_point_qc": ("gis", "all"),
+    "project_check": ("hydrogeo", "all"),
+}
 _UNIT = re.compile(
-    r"(?:[(_ ](kn_per_m3|kn/m3|g/cm3|kg/m3|m3/h|m3h|l/s|mrl|mbd|mbrp|pct|"
-    r"min|mins|h|s|mm|cm|m|米|分钟|度|%)\)?|(%))$",
+    r"(?:[(\[/_ ](kn_per_m3|kn/m3|g/cm3|kg/m3|m3/h|m3h|l/s|mrl|mbd|mbrp|pct|"
+    r"min|mins|h|s|mm|cm|m|米|分钟|度|%)[)\]]?|(%))$",
     re.I,
 )
 
@@ -158,6 +171,7 @@ def _looks_like_assay(header: list[str]) -> bool:
 
 
 def _classify(fields: set[str], width: int) -> list[Kind]:
+    del width  # Column count alone cannot distinguish strata from sample or RQD intervals.
     kinds: list[Kind] = []
     lab = fields.intersection(_LAB.split())
     if len(lab) >= 2 or (lab and "sample_id" in fields):
@@ -165,20 +179,33 @@ def _classify(fields: set[str], width: int) -> list[Kind]:
     if {"time", "level"} <= fields:
         kinds.append("pumping")
     if {"bh_id", "top_depth", "bottom_depth"} <= fields and (
-        "lithology" in fields or "thickness" in fields or width == 3
+        fields & {"lithology", "thickness", "top_elev", "bottom_elev"}
     ):
         if "geotech" not in kinds or "lithology" in fields:
             kinds.append("strata")
     if {"x", "y"} <= fields:
-        if "bh_id" in fields and (
-            "final_depth" in fields
-            or {"length", "azimuth", "dip"} <= fields
-            or "collar_elev" in fields
+        if (
+            "bh_id" in fields
+            and "sample_id" not in fields
+            and (
+                "final_depth" in fields
+                or {"length", "azimuth", "dip"} <= fields
+                or "collar_elev" in fields
+            )
         ):
             kinds.append("collar")
-        elif {"id", "bh_id"} & fields:
+        elif {"id", "bh_id"} & fields and "sample_id" not in fields:
             kinds.append("survey")
     return kinds
+
+
+def _interval_candidates(fields: set[str], kinds: list[Kind]) -> list[str]:
+    """Return candidate roles for interval tables lacking conclusive strata markers."""
+    if kinds or not ({"bh_id", "top_depth", "bottom_depth"} <= fields):
+        return []
+    if "sample_id" in fields:
+        return ["samples"]
+    return ["strata", "samples"]
 
 
 def _header(
@@ -196,9 +223,9 @@ def _header(
     count = (1 if header_row else 15) + 4
     sheet = None
     if path.suffix.lower() == ".csv":
-        reader = csv.reader(
-            StringIO(read_text(path, source_encoding, warnings), newline=""), strict=True
-        )
+        raw_text = read_text(path, source_encoding, warnings)
+        check_csv_quotes(raw_text)
+        reader = csv.reader(StringIO(raw_text, newline=""), strict=True)
         rows = list(islice(reader, first - 1, first - 1 + count))
     elif path.suffix.lower() == ".xlsx":
         book = openpyxl.load_workbook(path, read_only=True, data_only=True)
@@ -219,16 +246,36 @@ def _header(
         raise ValueError("No header records")
     index = 0
     if header_row is None:
+        first_nonempty = [text(v) for v in rows[0] if text(v)]
+        first_fields = _matches(first_nonempty)
+        first_is_classified = bool(
+            _classify(set(first_fields), len(first_nonempty))
+            or _interval_candidates(set(first_fields), [])
+        )
+        banner_cues = ("工程名称", "项目名称", "工程编号", "记录表", "成果表", "一览表", "汇总表")
+        first_looks_like_banner = not first_is_classified and (
+            len(first_nonempty) <= 1
+            or (
+                len(first_nonempty) == 2
+                and any(
+                    (":" in label or "：" in label or any(cue in label for cue in banner_cues))
+                    for label in first_nonempty
+                )
+            )
+        )
         best = 1
-        for i, row in enumerate(rows[:15]):
-            labels = [text(v) for v in row if text(v)]
-            fields = _matches(labels)
-            if _classify(set(fields), len(labels)):
-                index = i
-                break
-            score = len({column for values in fields.values() for column in values})
-            if score > best:
-                best, index = score, i
+        if first_looks_like_banner:
+            for i, row in enumerate(rows[:15]):
+                labels = [text(v) for v in row if text(v)]
+                fields = _matches(labels)
+                if _classify(set(fields), len(labels)) or _interval_candidates(set(fields), []):
+                    index = i
+                    break
+                strong = {
+                    col for values in fields.values() for col in values if len(_label(col)[0]) >= 2
+                }
+                if len(strong) > best:
+                    best, index = len(strong), i
     height = header_rows or 1
     if header_rows is None and index + 1 < len(rows):
         tokens = [text(v) for v in rows[index + 1] if text(v)]
@@ -256,6 +303,63 @@ def _header(
     return labels, start, height, sheet
 
 
+def _build_suggested_params(
+    report: MappingReport,
+    input_path: str | Path,
+    source_encoding: str | None,
+) -> tuple[dict[str, object], list[str]]:
+    """Build ready-to-reuse downstream parameters and list human-confirmed inputs."""
+    missing: list[str] = []
+    kind = report.table_type
+    if kind == "collar":
+        missing.append("strata_path")
+    elif kind == "pumping":
+        missing.append("level_mode")
+    elif kind == "geotech":
+        if set(report.mapping) & {
+            "moisture_col",
+            "liquid_limit_col",
+            "plastic_limit_col",
+            "saturation_col",
+        }:
+            missing.append("ratio_unit")
+    if kind == "unknown" or report.blocked or report.ambiguous or not report.mapping:
+        return {}, missing
+
+    path_str = str(input_path)
+    params: dict[str, object] = {}
+    if kind == "strata":
+        params["strata_path"] = path_str
+        if report.active_sheet is not None:
+            params["strata_sheet_name"] = report.active_sheet
+        if report.header_row != 1:
+            params["strata_header_row"] = report.header_row
+        if report.header_rows != 1:
+            params["strata_header_rows"] = report.header_rows
+    elif kind == "collar":
+        params["collar_path"] = path_str
+        if report.active_sheet is not None:
+            params["collar_sheet_name"] = report.active_sheet
+        if report.header_row != 1:
+            params["collar_header_row"] = report.header_row
+        if report.header_rows != 1:
+            params["collar_header_rows"] = report.header_rows
+    else:
+        params["input_path"] = path_str
+        if report.active_sheet is not None:
+            params["sheet_name"] = report.active_sheet
+        if report.header_row != 1:
+            params["header_row"] = report.header_row
+        if report.header_rows != 1:
+            params["header_rows"] = report.header_rows
+    if source_encoding is not None:
+        params["source_encoding"] = source_encoding
+    params.update(report.mapping)
+    if kind == "geotech" and "sample_id_col" not in report.mapping:
+        params["sample_id_col"] = None
+    return params, missing
+
+
 def _analyze(
     input_path: str | Path,
     sheet_name: str | int,
@@ -263,7 +367,8 @@ def _analyze(
     header_row: int | None,
     header_rows: int | None,
     detail_limit: int,
-) -> MappingReport:
+    active_profile: str | None = None,
+) -> tuple[MappingReport, list[str]]:
     if not 0 <= detail_limit <= 500:
         raise ValueError("detail_limit must be 0..500")
     warnings: list[str] = []
@@ -272,11 +377,31 @@ def _analyze(
     )
     matches = _matches(header)
     evidence = sorted(matches)
-    kinds = _classify(set(matches), sum(bool(text(v)) for v in header))
+    field_set = set(matches)
+    kinds = _classify(field_set, sum(bool(text(v)) for v in header))
     kind = kinds[0] if len(kinds) == 1 else "unknown"
+    interval_roles = _interval_candidates(field_set, kinds)
+    candidate_roles: list[str] = list(kinds) if kinds else list(interval_roles)
+    checks: list[str] = []
     if _looks_like_assay(header):
         kind = "unknown"
+        candidate_roles = []
         warnings.append("Possible assay table. Element names may overlap geotechnical fields.")
+    elif interval_roles == ["strata", "samples"]:
+        warnings.append(
+            "Ambiguous depth-interval table (bh_id, top_depth, bottom_depth without "
+            "lithology or thickness). Confirm role before running borehole_strata_check."
+        )
+        checks.append(
+            "Confirm whether this interval table represents strata, samples, or another "
+            "interval track (filename alone is not authoritative)."
+        )
+    elif interval_roles == ["samples"]:
+        warnings.append(
+            "Detected sample interval columns (bh_id, top_depth, bottom_depth, sample_id). "
+            "Use project_check samples mapping rather than borehole_strata_check."
+        )
+        checks.append("Confirm that this table is a sample interval table for project_check.")
     elif not kinds:
         warnings.append("Insufficient recognized headers. Check header_row and header_rows.")
     elif len(kinds) > 1:
@@ -287,10 +412,9 @@ def _analyze(
         matches["collar_elev"] = matches.get("collar_elev", []) + matches.get("z", [])
     if kind == "pumping":
         matches["well_id"] = matches.get("well_id", []) + matches.get("bh_id", [])
-    mapping = {}
-    ambiguous = {}
-    units = {}
-    checks = []
+    mapping: dict[str, str] = {}
+    ambiguous: dict[str, list[str]] = {}
+    units: dict[str, str] = {}
     if kind in ("survey", "collar"):
         checks.append("Verify coordinate axes and CRS.")
     if kind == "collar":
@@ -310,10 +434,12 @@ def _analyze(
         if "sample_id" not in matches:
             checks.append("Confirm sample_id_col=None if no sample identifiers are available.")
     names = [f for f in _FIELDS.get(kind, "").split() if matches.get(f)]
-    for name in names[:detail_limit]:
+    ordered_keys: list[str] = []
+    for name in names:
         key = name + "_col"
         if kind == "collar":
             key = "collar_table_elev_col" if name == "collar_elev" else "collar_" + key
+        ordered_keys.append(key)
         candidates = matches[name]
         if len(candidates) > 1:
             ambiguous[key] = candidates[:5]
@@ -326,20 +452,52 @@ def _analyze(
         checks.append(
             "Resolve competing or repeated columns before use. Up to five shown per field."
         )
-    return MappingReport(
+    recommended_tool = _TOOLS.get(kind)
+    required_profiles = list(_TOOL_PROFILES.get(recommended_tool, ())) if recommended_tool else []
+    available_in_profile: bool | None = None
+    if active_profile is not None:
+        if recommended_tool:
+            available_in_profile = active_profile in required_profiles
+            if not available_in_profile:
+                warnings.append(
+                    f"Recommended tool '{recommended_tool}' is unavailable in profile "
+                    f"'{active_profile}'. Enable one of: {', '.join(required_profiles)}."
+                )
+        else:
+            available_in_profile = None
+    report = MappingReport(
         table_type=kind,
+        candidate_roles=candidate_roles,
         header_row=start,
         header_rows=height,
         active_sheet=sheet,
-        recommended_tool=_TOOLS.get(kind),
-        evidence=evidence[:detail_limit],
+        recommended_tool=recommended_tool,
+        available_in_profile=available_in_profile,
+        required_profiles=required_profiles,
+        evidence=evidence,
         warnings=warnings,
         mapping=mapping,
         ambiguous=ambiguous,
         units=units,
         confirmations=checks,
-        omitted_fields=max(0, len(names) - detail_limit),
+        omitted_fields=0,
     )
+    return report, ordered_keys
+
+
+def _apply_detail_limit(report: MappingReport, ordered_keys: list[str], detail_limit: int) -> None:
+    """Truncate displayed fields after validation without dropping blocked findings."""
+    report.evidence = report.evidence[:detail_limit]
+    visible = set(ordered_keys[:detail_limit])
+    report.omitted_fields = max(0, len(ordered_keys) - detail_limit)
+    report.mapping = {k: v for k, v in report.mapping.items() if k in visible}
+    report.ambiguous = {k: v for k, v in report.ambiguous.items() if k in visible}
+    report.units = {k: v for k, v in report.units.items() if k in visible}
+    report.missing_rates = {
+        k: v for k, v in report.missing_rates.items() if k in visible or k in report.blocked
+    }
+    if detail_limit == 0:
+        report.suggested_params = {}
 
 
 def _check_mapping(
@@ -430,12 +588,23 @@ def suggest_column_mapping(
     header_row: int | None = None,
     header_rows: int | None = None,
     detail_limit: int = 50,
+    active_profile: str | None = None,
 ) -> MappingReport:
     """Suggest candidate QC arguments without executing a check."""
-    report = _analyze(
-        input_path, sheet_name, source_encoding, header_row, header_rows, detail_limit
+    report, ordered_keys = _analyze(
+        input_path,
+        sheet_name,
+        source_encoding,
+        header_row,
+        header_rows,
+        detail_limit,
+        active_profile=active_profile,
     )
     _check_mapping(report, Path(input_path), sheet_name, source_encoding)
+    suggested_params, missing = _build_suggested_params(report, input_path, source_encoding)
+    report.suggested_params = suggested_params
+    report.missing_required_inputs = missing
+    _apply_detail_limit(report, ordered_keys, detail_limit)
     return report
 
 
@@ -447,9 +616,17 @@ def detect_geology_table(
     header_row: int | None = None,
     header_rows: int | None = None,
     detail_limit: int = 50,
+    active_profile: str | None = None,
 ) -> Detection:
     """Detect one table from its headers without inferring units from data."""
-    result = _analyze(
-        input_path, sheet_name, source_encoding, header_row, header_rows, detail_limit
+    result, ordered_keys = _analyze(
+        input_path,
+        sheet_name,
+        source_encoding,
+        header_row,
+        header_rows,
+        detail_limit,
+        active_profile=active_profile,
     )
+    _apply_detail_limit(result, ordered_keys, detail_limit)
     return Detection.model_validate(result.model_dump())

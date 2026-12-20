@@ -1,7 +1,7 @@
 # Contributing to CN-Geo-Bridge
 
-Keep changes within the four tools in [SPEC.md](SPEC.md) and follow
-[AGENTS.md](AGENTS.md). Discuss scope changes in an issue first.
+Keep changes within the sixteen tools and profile scope in [SPEC.md](SPEC.md)
+and follow [AGENTS.md](AGENTS.md). Discuss scope changes in an issue first.
 
 ## Safe examples
 

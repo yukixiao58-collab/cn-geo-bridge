@@ -159,6 +159,9 @@ class TableInspectReport(BaseModel):
     crs: str | None = None
     geometry_types: list[str] = Field(default_factory=list)
     row_count: int = 0
+    total_columns: int = 0
+    omitted_columns: int = 0
+    samples_included: bool = True
     columns: list[ColumnSummary] = Field(default_factory=list)
     candidate_columns: CandidateColumns = Field(default_factory=CandidateColumns)
     preview_rows: list[dict[str, str | None]] = Field(default_factory=list, max_length=50)
@@ -197,15 +200,28 @@ class ReprojectCoordsResult(_ReprojectionReport):
     transformed_coords: list[tuple[float, float]]
 
 
+class IssueLocation(BaseModel):
+    """Unified source reference shared across single-table and project QC tools."""
+
+    source_file: str | None = None
+    sheet: str | int | None = None
+    source_row: int | None = Field(default=None, ge=1)
+    data_row: int | None = Field(default=None, ge=1)
+    column: str | None = None
+    record_id: str | None = None
+
+
 class QcIssue(BaseModel):
     """One finding, numbered from the first data record in its source."""
 
     row_index: int | None = Field(default=None, ge=1)
     record_id: str | None = None
     code: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    category: str | None = None
     severity: Literal["error", "warning"]
     message: str
     source: str | None = None
+    location: IssueLocation | None = None
 
 
 class _QcReport(BaseModel):
@@ -219,6 +235,17 @@ class _QcReport(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class _McpPagedFields(BaseModel):
+    """Stateless pagination metadata for bounded MCP QC previews."""
+
+    omitted_issues: int = 0
+    total_issues: int = 0
+    offset: int = 0
+    next_offset: int | None = None
+    next_cursor: str | None = None
+    dataset_fingerprint: str | None = None
+
+
 class SurveyPointQcReport(_QcReport):
     """Valid records may have warnings but no errors."""
 
@@ -228,10 +255,8 @@ class SurveyPointQcReport(_QcReport):
     valid_records: int
 
 
-class McpSurveyPointQcReport(SurveyPointQcReport):
+class McpSurveyPointQcReport(SurveyPointQcReport, _McpPagedFields):
     """Survey results with bounded issue details."""
-
-    omitted_issues: int = 0
 
 
 class BoreholeStrataQcReport(_QcReport):
@@ -244,10 +269,8 @@ class BoreholeStrataQcReport(_QcReport):
     collar_row_count: int = 0
 
 
-class McpBoreholeStrataQcReport(BoreholeStrataQcReport):
+class McpBoreholeStrataQcReport(BoreholeStrataQcReport, _McpPagedFields):
     """Borehole results with bounded issue details."""
-
-    omitted_issues: int = 0
 
 
 class CoordCompareReport(_QcReport):
@@ -270,10 +293,8 @@ class CoordCompareReport(_QcReport):
     max_z_diff: float | None = None
 
 
-class McpCoordCompareReport(CoordCompareReport):
+class McpCoordCompareReport(CoordCompareReport, _McpPagedFields):
     """Comparison totals with bounded issue details."""
-
-    omitted_issues: int = 0
 
 
 class PumpingTestQcReport(_QcReport):
@@ -288,10 +309,8 @@ class PumpingTestQcReport(_QcReport):
     max_drawdown: float | None = None
 
 
-class McpPumpingTestQcReport(PumpingTestQcReport):
+class McpPumpingTestQcReport(PumpingTestQcReport, _McpPagedFields):
     """Pumping test results with bounded issue details."""
-
-    omitted_issues: int = 0
 
 
 class GeotechLabQcReport(_QcReport):
@@ -306,7 +325,5 @@ class GeotechLabQcReport(_QcReport):
     checked_parameters: list[str]
 
 
-class McpGeotechLabQcReport(GeotechLabQcReport):
+class McpGeotechLabQcReport(GeotechLabQcReport, _McpPagedFields):
     """Geotechnical lab results with bounded issue details."""
-
-    omitted_issues: int = 0

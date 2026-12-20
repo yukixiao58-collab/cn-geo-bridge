@@ -1,6 +1,13 @@
 """Public coordinate cleaning, CASS conversion and encoding repair API."""
 
-from .hydrogeo import borehole_strata_check, geotech_lab_check, pumping_test_check
+from .hydrogeo import (
+    DiscoveredTable,
+    ProjectDiscoveryReport,
+    borehole_strata_check,
+    discover_geology_project,
+    geotech_lab_check,
+    pumping_test_check,
+)
 from .hydrogeo.engineering import EngineeringLog
 from .hydrogeo.log import LogReport, borehole_log
 from .hydrogeo.project import Project, ProjectReport, project_check
@@ -19,6 +26,7 @@ from .models import (
     CsvCleanRow,
     EncodingFixReport,
     GeotechLabQcReport,
+    IssueLocation,
     PumpingTestQcReport,
     QcIssue,
     ReprojectCoordsResult,
@@ -56,6 +64,10 @@ __all__ = [
     "Project",
     "ProjectReport",
     "project_check",
+    "DiscoveredTable",
+    "ProjectDiscoveryReport",
+    "discover_geology_project",
+    "IssueLocation",
     "borehole_log",
     "LogReport",
     "EngineeringLog",

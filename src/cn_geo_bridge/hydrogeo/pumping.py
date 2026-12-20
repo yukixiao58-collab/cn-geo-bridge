@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from ..models import McpPumpingTestQcReport, PumpingTestQcReport
+from ..models import IssueLocation, McpPumpingTestQcReport, PumpingTestQcReport
 from ..parsers._qc import (
     MISSING_MARKERS,
     Findings,
@@ -12,6 +12,7 @@ from ..parsers._qc import (
     export_target,
     number,
     read_table,
+    require_bool,
     text,
     warn_unused_merge_flag,
     write_flags,
@@ -136,6 +137,7 @@ def pumping_test_check(
         raise ValueError("static_level must be a finite number")
 
     path = Path(input_path)
+    require_bool("highlight", highlight)
     suffix = path.suffix.lower()
     if suffix not in (".csv", ".xlsx"):
         raise ValueError("Expected a .csv or .xlsx file")
@@ -459,6 +461,44 @@ def pumping_test_check(
                         "warning",
                     )
 
+    pumping_cols = {
+        "missing_well_id": well_id_col,
+        "missing_stage": stage_col,
+        "unknown_stage": stage_col,
+        "invalid_time": time_col,
+        "negative_time": time_col,
+        "mixed_time_format": time_col,
+        "duplicate_time": time_col,
+        "non_monotonic_time": time_col,
+        "invalid_static_level": static_level_col,
+        "inconsistent_static_level": static_level_col,
+        "invalid_water_level": level_col,
+        "negative_water_depth": level_col,
+        "extreme_water_depth": level_col,
+        "suspected_unit_mix": level_col,
+        "negative_drawdown": level_col,
+        "extreme_drawdown": level_col,
+        "invalid_drawdown": drawdown_col,
+        "negative_recorded_drawdown": drawdown_col,
+        "drawdown_mismatch": drawdown_col,
+        "invalid_discharge": discharge_col,
+        "missing_discharge": discharge_col,
+        "negative_discharge": discharge_col,
+        "non_positive_discharge": discharge_col,
+        "non_positive_pumping_discharge": discharge_col,
+        "zero_discharge_unspecified_stage": discharge_col,
+        "unexpected_recovery_discharge": discharge_col,
+    }
+    for issue in findings.issues:
+        raw_row = issue.row_index
+        issue.location = IssueLocation(
+            source_file=path.name,
+            sheet=0 if suffix == ".csv" else sheet_name,
+            source_row=table.source_row_for(raw_row) if raw_row is not None else None,
+            data_row=table.non_blank_row_for(raw_row) if raw_row is not None else None,
+            column=pumping_cols.get(issue.code),
+            record_id=issue.record_id,
+        )
     if target is not None:
         write_flags(table, findings.issues, "pumping", target, overwrite, highlight=highlight)
 

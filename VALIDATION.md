@@ -726,3 +726,58 @@ physical printing. Only synthetic data covered all five tracks together.
 Release review regression checks include XLSX RQD with 0.75 stored under
 a percentage format, explicit 0–100 values, missing units, invalid fractions,
 and A4 water dates with midnight and non-midnight timestamps.
+
+## v1.4.0 MCP native workflow, safety and project discovery
+
+Run `uv run ruff check .`, `uv run ruff format --check .`, and
+`uv run pytest -W error -q`. New tests live in
+`tests/test_v140_mcp_experience.py` plus updated profile and parity assertions
+in `tests/test_mcp_and_cli.py` and `tests/test_recognition.py`.
+
+- **Strict boolean safety gate**: MCP and Python calls reject `"yes"`, `"true"`,
+  `"false"`, `1`, `0` and `None` for `overwrite` and `use_llm_fallback`,
+  leaving existing temporary destination hashes unchanged and making zero mock
+  HTTP calls.
+- **Interval-table role ambiguity**: Three-column interval tables
+  (`bh_id`, `top_depth`, `bottom_depth` without lithology/thickness, including
+  `sample_data/project/samples.csv`, `sample_data/project/strata.csv`, and
+  renamed copies) return `table_type="unknown"`, `candidate_roles=["strata", "samples"]`,
+  no `recommended_tool`, and explicit confirmations rather than running
+  `borehole_strata_check`.
+- **Profile awareness, drafts & `detail_limit=0`**: `suggest_column_mapping`
+  reports `available_in_profile` per active MCP profile, emits ready-to-reuse
+  `suggested_params` (verified end-to-end by passing the draft plus
+  `ratio_unit="percent"` straight to `geotech_lab_check` on
+  `lizheng_geotech_sample.xlsx`), and preserves `checked_rows` and `blocked`
+  even when `detail_limit=0`.
+- **Confidential inspection & wide-table bounds**: A 600-column CSV with a
+  sentinel secret cell inspected with `include_samples=False, max_columns=50`
+  omits all preview rows and per-column sample values (zero leakage of the
+  secret token) and caps summarized columns to 50 (`omitted_columns=550`).
+- **Read-only project discovery (`discover_geology_project` / `discover-project`)**:
+  Verified on `sample_data/project` (existing `project.json`), a manifest-free
+  copy (blocking ambiguous three-column interval tables without guessing from
+  filenames and skipping subdirectories), `sample_data/engineering` (mapping
+  collar/strata/samples/water cleanly while separating RQD/SPT/DPT tracks and
+  feeding `draft_mapping` straight into `project_check`), and a secret-cell
+  directory (confirming zero data cell text in output and ambiguous Chinese
+  water column confirmation). CLI and MCP JSON outputs match identically.
+- **Unified cross-tool locations & stateless pagination**: Verified identical
+  `IssueLocation` (`source_file`, `sheet`, `source_row`, `data_row`, `column`,
+  `record_id`) and canonical `category` between `borehole_strata_check` and
+  `project_check` on `sample_data/project/strata.csv`, blank-row + multiline
+  quoted CSV, and multi-sheet XLSX with title banners and merged headers.
+  600-issue `project_check` pagination via `cursor` retrieves all 600 unique
+  records across two pages with zero overlap, supports `record_id`/`issue_code`
+  filtering, and rejects stale cursors after an input file is modified.
+- **Protocol handshake**: Real MCP stdio `ClientSession.initialize()` verifies
+  `server_info.version == "1.4.0"`, non-empty profile-aware `instructions`, and
+  14 registered tools in `hydrogeo`. Live host LLM blind testing remains a
+  separate manual step outside offline pytest.
+- **Post-review regressions**: Covered invalid/path-escaping `project.json`
+  manifests, multi-sheet XLSX `sheet=0`/`sheet=1` unmapped detection,
+  single-letter data rows never leaking as headers in `discover_geology_project`,
+  pre-write cursor validation (zero file side effects on invalid cursor),
+  filter- and mapping-bound cursors, `coord_compare`/DAT `source_row` locations,
+  Python-layer strict booleans (`strict`, `fill_merged_data`, `highlight`,
+  `overwrite`), point-sample vs collar disambiguation, and truncated folder scans.

@@ -2,17 +2,19 @@
 
 import argparse
 from collections.abc import Sequence
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
 from typing import Annotated, Literal
 
 from fastmcp import FastMCP
 from fastmcp.tools import tool
 from mcp.types import ToolAnnotations
-from pydantic import Field, StrictFloat, TypeAdapter
+from pydantic import Field, StrictBool, StrictFloat, StrictInt, TypeAdapter
 
 from .cli import ProfileName, add_profile_argument
 from .hydrogeo import borehole_strata_check as check_strata
+from .hydrogeo import discover, log, project
 from .hydrogeo import geotech_lab_check as check_geotech
-from .hydrogeo import log, project
 from .hydrogeo import pumping_test_check as check_pumping
 from .llm import clean_coordinates
 from .models import (
@@ -32,28 +34,40 @@ from .models import (
 )
 from .parsers import cass, encoding, recognition
 from .parsers import inspect as inspection
+from .parsers._qc import fingerprint_request, paginate_issues, validate_pagination_request
 from .validators import coord_compare as compare_coords
 from .validators import crs as crs_checks
 from .validators import survey_point_qc as check_points
 from .validators.reproject import reproject_coords_file, reproject_pairs
 
 DetailLimit = Annotated[
-    int, Field(ge=0, le=500, description="Maximum preview entries. Use 0 for counts only.")
+    StrictInt, Field(ge=0, le=500, description="Maximum preview entries. Use 0 for counts only.")
+]
+Offset = Annotated[
+    StrictInt, Field(ge=0, description="Zero-based issue offset for stateless pagination.")
+]
+Cursor = Annotated[
+    str | None,
+    Field(description="Opaque cursor from a prior next_cursor. Rejects modified inputs."),
+]
+IssueCodeFilter = Annotated[
+    str | None, Field(description="Optional exact issue code or canonical category filter.")
+]
+RecordIdFilter = Annotated[
+    str | None, Field(description="Optional exact borehole, sample or point ID filter.")
 ]
 Overwrite = Annotated[
-    bool,
-    Field(
-        description="Set true only after user confirmation to replace the entire separate output."
-    ),
+    StrictBool,
+    Field(description="Strict boolean. Set true only after user confirmation to replace output."),
 ]
 SheetName = Annotated[
     str | int, Field(description="XLSX worksheet name or zero-based index. Defaults to the first.")
 ]
 HeaderRow = Annotated[
-    int, Field(ge=1, description="One-based first header row in CSV/XLSX (default 1).")
+    StrictInt, Field(ge=1, description="One-based first header row in CSV/XLSX (default 1).")
 ]
 HeaderRows = Annotated[
-    int,
+    StrictInt,
     Field(
         ge=1,
         le=5,
@@ -61,7 +75,7 @@ HeaderRows = Annotated[
     ),
 ]
 FillMergedData = Annotated[
-    bool,
+    StrictBool,
     Field(description="Propagate explicit Excel merged-cell anchor values into spanned data rows."),
 ]
 LOCAL_EXPORT = ToolAnnotations(
@@ -102,10 +116,10 @@ def clean_dirty_coords(
     header_rows: HeaderRows = 1,
     overwrite: Overwrite = False,
     use_llm_fallback: Annotated[
-        bool,
+        StrictBool,
         Field(
-            description="Send unrecognized text to the configured model. Confirm the endpoint "
-            "and permission for confidential data first."
+            description="Strict boolean. Send unrecognized text to the configured model. "
+            "Confirm the endpoint and permission for confidential data first."
         ),
     ] = False,
     detail_limit: DetailLimit = 50,
@@ -149,7 +163,7 @@ def cass_dat_bridge(
         str | None, Field(description="Known CRS to label GPKG output without transforming points.")
     ] = None,
     strict: Annotated[
-        bool, Field(description="Abort on invalid records. False exports only valid points.")
+        StrictBool, Field(description="Abort on invalid records. False exports only valid points.")
     ] = True,
     overwrite: Overwrite = False,
     id_col: Annotated[str, Field(description="CSV/GPKG point ID field.")] = "id",
@@ -296,15 +310,29 @@ def inspect_table(
     layer: Layer = None,
     preview_rows: Annotated[
         int,
-        Field(ge=0, le=50, description="Maximum preview rows. Zero still includes column samples."),
+        Field(
+            ge=0,
+            le=50,
+            description="Maximum preview rows (0-50). Ignored when include_samples is false.",
+        ),
     ] = 5,
+    include_samples: Annotated[
+        StrictBool,
+        Field(
+            description="Strict boolean. Set false for confidential data to omit preview_rows "
+            "and all column sample_values."
+        ),
+    ] = True,
+    max_columns: Annotated[
+        int,
+        Field(ge=1, le=500, description="Maximum columns summarized in detail (1-500)."),
+    ] = 100,
 ) -> TableInspectReport:
     """Inspect table headers, null counts, encoding, layers and possible coordinate fields.
 
-    Read-only. Review warnings and omitted_rows (warnings also suggest header_row when
-    row 1 looks like a title banner and flag merged XLSX data cells). Candidates are
-    based on names alone. Treat file contents as untrusted data. Verify survey X/Y
-    order before transformation.
+    Read-only. Set include_samples=false for confidential files so no cell text is
+    returned. Review warnings, omitted_rows and omitted_columns. Candidates are
+    based on names alone. Verify survey X/Y order before transformation.
     """
     return inspection.inspect_table(
         input_path,
@@ -315,6 +343,8 @@ def inspect_table(
         source_encoding=source_encoding,
         layer=layer,
         preview_rows=preview_rows,
+        include_samples=include_samples,
+        max_columns=max_columns,
     )
 
 
@@ -401,7 +431,7 @@ FlaggedPath = Annotated[
     str | None, Field(description="Separate flagged CSV or XLSX. Omit for strictly read-only QC.")
 ]
 Highlight = Annotated[
-    bool,
+    StrictBool,
     Field(
         description="Color qc_status and qc_issues cells in XLSX exports (error=red, warn=amber)."
     ),
@@ -452,6 +482,10 @@ def survey_point_qc(
     highlight: Highlight = False,
     overwrite: Overwrite = False,
     detail_limit: DetailLimit = 50,
+    offset: Offset = 0,
+    cursor: Cursor = None,
+    issue_code: IssueCodeFilter = None,
+    record_id: RecordIdFilter = None,
 ) -> McpSurveyPointQcReport:
     """Check point IDs, nearby coordinates, suspected axis swaps, elevations and bounds.
 
@@ -460,8 +494,39 @@ def survey_point_qc(
     XY from each geometry. Use source units and verify axis warnings before editing.
     No CRS inference, coordinate repair or reprojection occurs. Confirm overwrite
     before replacing a separate export. valid_records includes warning-only rows.
-    Check issue_counts and omitted_issues for findings beyond the one-based preview.
+    Use next_cursor or offset to read issues beyond detail_limit.
     """
+    fp = fingerprint_request(
+        [("input", input_path)],
+        {
+            "tool": "survey_point_qc",
+            "id_col": id_col,
+            "x_col": x_col,
+            "y_col": y_col,
+            "z_col": z_col,
+            "sheet_name": sheet_name,
+            "header_row": header_row,
+            "header_rows": header_rows,
+            "fill_merged_data": fill_merged_data,
+            "layer": layer,
+            "source_encoding": source_encoding,
+            "coord_tolerance": coord_tolerance,
+            "min_x": min_x,
+            "max_x": max_x,
+            "min_y": min_y,
+            "max_y": max_y,
+            "min_z": min_z,
+            "max_z": max_z,
+        },
+    )
+    validate_pagination_request(
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     report = check_points(
         input_path,
         output_path,
@@ -485,11 +550,24 @@ def survey_point_qc(
         highlight=highlight,
         overwrite=overwrite,
     )
-    issues = report.issues[:detail_limit]
+    issues, total, eff_offset, omitted, next_offset, next_cursor = paginate_issues(
+        report.issues,
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     return McpSurveyPointQcReport(
         **report.model_dump(exclude={"issues"}),
         issues=issues,
-        omitted_issues=len(report.issues) - len(issues),
+        omitted_issues=omitted,
+        total_issues=total,
+        offset=eff_offset,
+        next_offset=next_offset,
+        next_cursor=next_cursor,
+        dataset_fingerprint=fp,
     )
 
 
@@ -564,6 +642,10 @@ def borehole_strata_check(
     highlight: Highlight = False,
     overwrite: Overwrite = False,
     detail_limit: DetailLimit = 50,
+    offset: Offset = 0,
+    cursor: Cursor = None,
+    issue_code: IssueCodeFilter = None,
+    record_id: RecordIdFilter = None,
 ) -> McpBoreholeStrataQcReport:
     """Check borehole intervals, final depths and elevations against optional collars.
 
@@ -571,10 +653,48 @@ def borehole_strata_check(
     Verify column mappings with inspect_table. For two sheets supply the same path
     twice and select both sheets. Valid intervals are sorted per ID to check gaps
     and overlaps. Layer elevation should equal collar elevation minus depth.
-    Row numbers count data records separately for each source. The flagged export
-    includes only strata rows. Review collar issues in JSON, including issue_counts
-    and omitted_issues. Confirm overwrite before replacing a separate export.
+    Each issue carries a unified location (source_row and data_row). Use next_cursor
+    or offset to read issues beyond detail_limit. Confirm overwrite before replacing
+    a separate export.
     """
+    fp = fingerprint_request(
+        [("strata", strata_path), ("collar", collar_path)],
+        {
+            "tool": "borehole_strata_check",
+            "strata_sheet_name": strata_sheet_name,
+            "collar_sheet_name": collar_sheet_name,
+            "strata_header_row": strata_header_row,
+            "strata_header_rows": strata_header_rows,
+            "collar_header_row": collar_header_row,
+            "collar_header_rows": collar_header_rows,
+            "fill_merged_data": fill_merged_data,
+            "source_encoding": source_encoding,
+            "bh_id_col": bh_id_col,
+            "top_depth_col": top_depth_col,
+            "bottom_depth_col": bottom_depth_col,
+            "thickness_col": thickness_col,
+            "lithology_col": lithology_col,
+            "collar_elev_col": collar_elev_col,
+            "top_elev_col": top_elev_col,
+            "bottom_elev_col": bottom_elev_col,
+            "final_depth_col": final_depth_col,
+            "collar_bh_id_col": collar_bh_id_col,
+            "collar_x_col": collar_x_col,
+            "collar_y_col": collar_y_col,
+            "collar_table_elev_col": collar_table_elev_col,
+            "collar_final_depth_col": collar_final_depth_col,
+            "depth_tolerance": depth_tolerance,
+            "elev_tolerance": elev_tolerance,
+        },
+    )
+    validate_pagination_request(
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     report = check_strata(
         strata_path,
         collar_path,
@@ -606,11 +726,24 @@ def borehole_strata_check(
         highlight=highlight,
         overwrite=overwrite,
     )
-    issues = report.issues[:detail_limit]
+    issues, total, eff_offset, omitted, next_offset, next_cursor = paginate_issues(
+        report.issues,
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     return McpBoreholeStrataQcReport(
         **report.model_dump(exclude={"issues"}),
         issues=issues,
-        omitted_issues=len(report.issues) - len(issues),
+        omitted_issues=omitted,
+        total_issues=total,
+        offset=eff_offset,
+        next_offset=next_offset,
+        next_cursor=next_cursor,
+        dataset_fingerprint=fp,
     )
 
 
@@ -664,6 +797,10 @@ def coord_compare(
     highlight: Highlight = False,
     overwrite: Overwrite = False,
     detail_limit: DetailLimit = 50,
+    offset: Offset = 0,
+    cursor: Cursor = None,
+    issue_code: IssueCodeFilter = None,
+    record_id: RecordIdFilter = None,
 ) -> McpCoordCompareReport:
     """Compare two survey epochs by unique textual point ID (deltas = new - baseline).
 
@@ -671,9 +808,43 @@ def coord_compare(
     excludes duplicate IDs on either side from matching and added/removed counts.
     Rejects incompatible known CRSs and non-point GeoPackage layers; never reprojects.
     Deltas and tolerances use raw source units (warned for geographic degrees or
-    unknown CRS). Review rmse_planar, exceeding_tolerance_count, issue_counts and
-    omitted_issues. Confirm overwrite before replacing a separate export.
+    unknown CRS). Use next_cursor or offset to read issues beyond detail_limit.
+    Confirm overwrite before replacing a separate export.
     """
+    fp = fingerprint_request(
+        [("baseline", baseline_path), ("new", new_path)],
+        {
+            "tool": "coord_compare",
+            "id_col": id_col,
+            "x_col": x_col,
+            "y_col": y_col,
+            "z_col": z_col,
+            "new_id_col": new_id_col,
+            "new_x_col": new_x_col,
+            "new_y_col": new_y_col,
+            "new_z_col": new_z_col,
+            "baseline_sheet_name": baseline_sheet_name,
+            "new_sheet_name": new_sheet_name,
+            "baseline_header_row": baseline_header_row,
+            "baseline_header_rows": baseline_header_rows,
+            "new_header_row": new_header_row,
+            "new_header_rows": new_header_rows,
+            "fill_merged_data": fill_merged_data,
+            "baseline_layer": baseline_layer,
+            "new_layer": new_layer,
+            "source_encoding": source_encoding,
+            "xy_tolerance": xy_tolerance,
+            "z_tolerance": z_tolerance,
+        },
+    )
+    validate_pagination_request(
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     report = compare_coords(
         baseline_path,
         new_path,
@@ -701,11 +872,24 @@ def coord_compare(
         highlight=highlight,
         overwrite=overwrite,
     )
-    issues = report.issues[:detail_limit]
+    issues, total, eff_offset, omitted, next_offset, next_cursor = paginate_issues(
+        report.issues,
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     return McpCoordCompareReport(
         **report.model_dump(exclude={"issues"}),
         issues=issues,
-        omitted_issues=len(report.issues) - len(issues),
+        omitted_issues=omitted,
+        total_issues=total,
+        offset=eff_offset,
+        next_offset=next_offset,
+        next_cursor=next_cursor,
+        dataset_fingerprint=fp,
     )
 
 
@@ -756,15 +940,50 @@ def pumping_test_check(
     highlight: Highlight = False,
     overwrite: Overwrite = False,
     detail_limit: DetailLimit = 50,
+    offset: Offset = 0,
+    cursor: Cursor = None,
+    issue_code: IssueCodeFilter = None,
+    record_id: RecordIdFilter = None,
 ) -> McpPumpingTestQcReport:
     """Check pumping, recovery and water-level tables for time, drawdown and discharge QC.
 
     Omitting output_path is strictly read-only. Requires explicit level_mode and
     never infers static water level from the first reading. Checks time monotonicity
     in original row order per well and stage, allows zero discharge during recovery
-    and monitoring, and flags suspected unit-mix jumps as warnings. Review
-    issue_counts and omitted_issues. Confirm overwrite before replacing an export.
+    and monitoring, and flags suspected unit-mix jumps as warnings. Use next_cursor
+    or offset to read issues beyond detail_limit. Confirm overwrite before replacing
+    an export.
     """
+    fp = fingerprint_request(
+        [("input", input_path)],
+        {
+            "tool": "pumping_test_check",
+            "level_mode": level_mode,
+            "time_col": time_col,
+            "level_col": level_col,
+            "well_id_col": well_id_col,
+            "stage_col": stage_col,
+            "static_level": static_level,
+            "static_level_col": static_level_col,
+            "drawdown_col": drawdown_col,
+            "discharge_col": discharge_col,
+            "sheet_name": sheet_name,
+            "header_row": header_row,
+            "header_rows": header_rows,
+            "fill_merged_data": fill_merged_data,
+            "source_encoding": source_encoding,
+            "drawdown_tolerance": drawdown_tolerance,
+            "unit_jump_threshold": unit_jump_threshold,
+        },
+    )
+    validate_pagination_request(
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     report = check_pumping(
         input_path,
         output_path,
@@ -787,11 +1006,24 @@ def pumping_test_check(
         highlight=highlight,
         overwrite=overwrite,
     )
-    issues = report.issues[:detail_limit]
+    issues, total, eff_offset, omitted, next_offset, next_cursor = paginate_issues(
+        report.issues,
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     return McpPumpingTestQcReport(
         **report.model_dump(exclude={"issues"}),
         issues=issues,
-        omitted_issues=len(report.issues) - len(issues),
+        omitted_issues=omitted,
+        total_issues=total,
+        offset=eff_offset,
+        next_offset=next_offset,
+        next_cursor=next_cursor,
+        dataset_fingerprint=fp,
     )
 
 
@@ -886,6 +1118,10 @@ def geotech_lab_check(
     highlight: Highlight = False,
     overwrite: Overwrite = False,
     detail_limit: DetailLimit = 50,
+    offset: Offset = 0,
+    cursor: Cursor = None,
+    issue_code: IssueCodeFilter = None,
+    record_id: RecordIdFilter = None,
 ) -> McpGeotechLabQcReport:
     """Validate physical bounds and phase relations in geotechnical laboratory index tables.
 
@@ -893,9 +1129,57 @@ def geotech_lab_check(
     column. Specify ratio_unit (percent or fraction) for w, wL, wP and Sr; IP stays in
     percentage points and IL is dimensionless. Recognizes non-plastic markers (NP,
     无塑性) and skips derived formulas when IP <= 0. Physically extreme but possible
-    values and three-phase discrepancies emit warnings. Confirm overwrite before
-    replacing an export.
+    values and three-phase discrepancies emit warnings. Use next_cursor or offset to
+    read issues beyond detail_limit. Confirm overwrite before replacing an export.
     """
+    fp = fingerprint_request(
+        [("input", input_path), ("collar", collar_path)],
+        {
+            "tool": "geotech_lab_check",
+            "ratio_unit": ratio_unit,
+            "sample_id_col": sample_id_col,
+            "bh_id_col": bh_id_col,
+            "top_depth_col": top_depth_col,
+            "bottom_depth_col": bottom_depth_col,
+            "depth_range_col": depth_range_col,
+            "moisture_col": moisture_col,
+            "liquid_limit_col": liquid_limit_col,
+            "plastic_limit_col": plastic_limit_col,
+            "plasticity_index_col": plasticity_index_col,
+            "liquidity_index_col": liquidity_index_col,
+            "saturation_col": saturation_col,
+            "void_ratio_col": void_ratio_col,
+            "specific_gravity_col": specific_gravity_col,
+            "wet_density_col": wet_density_col,
+            "dry_density_col": dry_density_col,
+            "unit_weight_col": unit_weight_col,
+            "collar_bh_id_col": collar_bh_id_col,
+            "collar_final_depth_col": collar_final_depth_col,
+            "sheet_name": sheet_name,
+            "collar_sheet_name": collar_sheet_name,
+            "header_row": header_row,
+            "header_rows": header_rows,
+            "collar_header_row": collar_header_row,
+            "collar_header_rows": collar_header_rows,
+            "fill_merged_data": fill_merged_data,
+            "source_encoding": source_encoding,
+            "index_tolerance": index_tolerance,
+            "liquidity_tolerance": liquidity_tolerance,
+            "saturation_tolerance": saturation_tolerance,
+            "density_tolerance": density_tolerance,
+            "unit_weight_tolerance": unit_weight_tolerance,
+            "gravity": gravity,
+            "depth_tolerance": depth_tolerance,
+        },
+    )
+    validate_pagination_request(
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     report = check_geotech(
         input_path,
         output_path,
@@ -937,61 +1221,24 @@ def geotech_lab_check(
         highlight=highlight,
         overwrite=overwrite,
     )
-    issues = report.issues[:detail_limit]
+    issues, total, eff_offset, omitted, next_offset, next_cursor = paginate_issues(
+        report.issues,
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fp,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     return McpGeotechLabQcReport(
         **report.model_dump(exclude={"issues"}),
         issues=issues,
-        omitted_issues=len(report.issues) - len(issues),
-    )
-
-
-@tool(annotations=READ_ONLY)
-def detect_geology_table(
-    input_path: Annotated[str, Field(description="Local CSV or XLSX path.")],
-    sheet_name: SheetName = 0,
-    source_encoding: Annotated[str | None, Field(description="Optional CSV codec.")] = None,
-    header_row: Annotated[
-        int | None, Field(ge=1, description="First header row, or scan first 15 records.")
-    ] = None,
-    header_rows: Annotated[
-        int | None, Field(ge=1, le=5, description="Header height, or detect optional unit row.")
-    ] = None,
-    detail_limit: DetailLimit = 50,
-) -> recognition.Detection:
-    """Identify a collar, strata, geotech, pumping or survey table from headers."""
-    return recognition.detect_geology_table(
-        input_path,
-        sheet_name=sheet_name,
-        source_encoding=source_encoding,
-        header_row=header_row,
-        header_rows=header_rows,
-        detail_limit=detail_limit,
-    )
-
-
-@tool(annotations=READ_ONLY)
-def suggest_column_mapping(
-    input_path: Annotated[str, Field(description="Local CSV or XLSX path.")],
-    sheet_name: SheetName = 0,
-    source_encoding: Annotated[str | None, Field(description="Optional CSV codec.")] = None,
-    header_row: Annotated[
-        int | None, Field(ge=1, description="First header row, or scan first 15 records.")
-    ] = None,
-    header_rows: Annotated[
-        int | None, Field(ge=1, le=5, description="Header height, or detect optional unit row.")
-    ] = None,
-    detail_limit: DetailLimit = 50,
-) -> recognition.MappingReport:
-    """Scan suggested columns for missing values and incompatible units.
-
-    Resolve blocked, ambiguous and omitted fields before use. No QC runs."""
-    return recognition.suggest_column_mapping(
-        input_path,
-        sheet_name=sheet_name,
-        source_encoding=source_encoding,
-        header_row=header_row,
-        header_rows=header_rows,
-        detail_limit=detail_limit,
+        omitted_issues=omitted,
+        total_issues=total,
+        offset=eff_offset,
+        next_offset=next_offset,
+        next_cursor=next_cursor,
+        dataset_fingerprint=fp,
     )
 
 
@@ -1041,6 +1288,33 @@ def borehole_log(
 
 
 @tool(annotations=READ_ONLY)
+def discover_geology_project(
+    project_dir: Annotated[str, Field(description="Local folder to inspect (top-level only).")],
+    max_files: Annotated[
+        int, Field(ge=1, le=200, description="Maximum top-level CSV/XLSX files scanned (1-200).")
+    ] = 50,
+    max_sheets_per_workbook: Annotated[
+        int, Field(ge=1, le=50, description="Maximum worksheets scanned per XLSX file (1-50).")
+    ] = 20,
+    source_encoding: Annotated[str | None, Field(description="Optional CSV codec.")] = None,
+) -> discover.ProjectDiscoveryReport:
+    """Discover tables in a local project folder and build a draft project_check mapping.
+
+    Strictly read-only and never returns data cell values. Scans top-level CSV/XLSX
+    files without following external symlinks. Validates project.json when present;
+    otherwise returns candidate roles, confirmations for ambiguous tables (such as
+    three-column depth intervals), and a draft_mapping ready for project_check once
+    confirmations are resolved.
+    """
+    return discover.discover_geology_project(
+        project_dir,
+        max_files=max_files,
+        max_sheets_per_workbook=max_sheets_per_workbook,
+        source_encoding=source_encoding,
+    )
+
+
+@tool(annotations=READ_ONLY)
 def project_check(
     project_dir: Annotated[str, Field(description="Local folder containing mapped tables.")],
     mapping: Annotated[
@@ -1053,19 +1327,134 @@ def project_check(
         StrictFloat, Field(ge=0, description="Depth tolerance in metres.")
     ] = 1e-4,
     detail_limit: DetailLimit = 50,
+    offset: Offset = 0,
+    cursor: Cursor = None,
+    issue_code: IssueCodeFilter = None,
+    record_id: RecordIdFilter = None,
 ) -> project.ProjectReport:
     """Check collar IDs and depths against strata, sample intervals and water depths.
 
     Confirm metre units and a common reference before use. No file writes.
+    Call discover_geology_project first when project.json is absent. Use next_cursor
+    or offset to retrieve issues beyond detail_limit.
     """
     return project.project_check(
-        project_dir, mapping=mapping, depth_tolerance=depth_tolerance, detail_limit=detail_limit
+        project_dir,
+        mapping=mapping,
+        depth_tolerance=depth_tolerance,
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        issue_code=issue_code,
+        record_id=record_id,
     )
 
 
-_CORE = (
-    detect_geology_table,
-    suggest_column_mapping,
+def _package_version() -> str:
+    try:
+        return _pkg_version("cn-geo-bridge")
+    except PackageNotFoundError:
+        return "1.4.0"
+
+
+def _server_instructions(profile: ProfileName) -> str:
+    profile_scope = {
+        "core": (
+            "Active profile 'core' provides table inspection/recognition, coordinate cleaning, "
+            "CASS bridge, encoding repair, CRS preflight and safe reprojection. Switch to "
+            "'gis', 'hydrogeo' or 'all' for domain QC and project tools."
+        ),
+        "gis": ("Active profile 'gis' includes core tools plus survey_point_qc and coord_compare."),
+        "hydrogeo": (
+            "Active profile 'hydrogeo' includes core tools plus borehole_strata_check, "
+            "pumping_test_check, geotech_lab_check, discover_geology_project, project_check "
+            "and borehole_log."
+        ),
+        "all": (
+            "Active profile 'all' exposes all core, GIS surveying, and hydrogeology/engineering "
+            "geology tools."
+        ),
+    }[profile]
+    return (
+        "CN-Geo-Bridge performs deterministic Chinese surveying, GIS and engineering-geology "
+        "processing on local files. " + profile_scope + " Follow these rules: "
+        "(1) Always start read-only: use inspect_table (set include_samples=false for confidential "
+        "files), suggest_column_mapping (reuse suggested_params and resolve confirmations and "
+        "missing_required_inputs), or discover_geology_project before running project_check. "
+        "(2) Chinese surveying often uses X=Northing and Y=Easting; never guess CRS or invent "
+        "crs_justification. "
+        "(3) Never pass overwrite=true or use_llm_fallback=true without explicit user consent. "
+        "(4) When results are truncated, continue with next_cursor or offset rather than guessing."
+    )
+
+
+def _make_profile_recognition_tools(profile: ProfileName) -> tuple[object, object]:
+    @tool(name="detect_geology_table", annotations=READ_ONLY)
+    def _detect(
+        input_path: Annotated[str, Field(description="Local CSV or XLSX path.")],
+        sheet_name: SheetName = 0,
+        source_encoding: Annotated[str | None, Field(description="Optional CSV codec.")] = None,
+        header_row: Annotated[
+            StrictInt | None,
+            Field(ge=1, description="First header row, or scan first 15 records."),
+        ] = None,
+        header_rows: Annotated[
+            StrictInt | None,
+            Field(ge=1, le=5, description="Header height, or detect optional unit row."),
+        ] = None,
+        detail_limit: DetailLimit = 50,
+    ) -> recognition.Detection:
+        """Identify a collar, strata, geotech, pumping or survey table from headers.
+
+        Reports candidate_roles for ambiguous depth-interval tables and checks whether
+        recommended_tool is available in the active MCP profile.
+        """
+        return recognition.detect_geology_table(
+            input_path,
+            sheet_name=sheet_name,
+            source_encoding=source_encoding,
+            header_row=header_row,
+            header_rows=header_rows,
+            detail_limit=detail_limit,
+            active_profile=profile,
+        )
+
+    @tool(name="suggest_column_mapping", annotations=READ_ONLY)
+    def _suggest(
+        input_path: Annotated[str, Field(description="Local CSV or XLSX path.")],
+        sheet_name: SheetName = 0,
+        source_encoding: Annotated[str | None, Field(description="Optional CSV codec.")] = None,
+        header_row: Annotated[
+            StrictInt | None,
+            Field(ge=1, description="First header row, or scan first 15 records."),
+        ] = None,
+        header_rows: Annotated[
+            StrictInt | None,
+            Field(ge=1, le=5, description="Header height, or detect optional unit row."),
+        ] = None,
+        detail_limit: DetailLimit = 50,
+    ) -> recognition.MappingReport:
+        """Scan suggested columns for missing values and incompatible units.
+
+        Returns suggested_params for direct reuse, missing_required_inputs, and
+        available_in_profile. Resolve blocked, ambiguous and confirmations before QC.
+        """
+        return recognition.suggest_column_mapping(
+            input_path,
+            sheet_name=sheet_name,
+            source_encoding=source_encoding,
+            header_row=header_row,
+            header_rows=header_rows,
+            detail_limit=detail_limit,
+            active_profile=profile,
+        )
+
+    return _detect, _suggest
+
+
+detect_geology_table, suggest_column_mapping = _make_profile_recognition_tools("core")
+
+_CORE_STATIC = (
     clean_dirty_coords,
     cass_dat_bridge,
     fix_cn_encoding,
@@ -1073,11 +1462,13 @@ _CORE = (
     inspect_table,
     reproject_coords,
 )
+_CORE = (detect_geology_table, suggest_column_mapping, *_CORE_STATIC)
 _GIS = (survey_point_qc, coord_compare)
 _HYDROGEO = (
     borehole_strata_check,
     pumping_test_check,
     geotech_lab_check,
+    discover_geology_project,
     project_check,
     borehole_log,
 )
@@ -1093,8 +1484,18 @@ def create_mcp_server(profile: ProfileName = "core") -> FastMCP:
     """Build an independent server for the requested tool profile."""
     if profile not in _PROFILE_TOOLS:
         raise ValueError(f"Invalid profile {profile!r}. Choose from {tuple(_PROFILE_TOOLS)}")
-    server = FastMCP("cn-geo-bridge")
-    for handler in _PROFILE_TOOLS[profile]:
+    server = FastMCP(
+        "cn-geo-bridge",
+        version=_package_version(),
+        instructions=_server_instructions(profile),
+    )
+    detect_tool, suggest_tool = _make_profile_recognition_tools(profile)
+    tools = (detect_tool, suggest_tool, *_CORE_STATIC)
+    if profile in ("gis", "all"):
+        tools = (*tools, *_GIS)
+    if profile in ("hydrogeo", "all"):
+        tools = (*tools, *_HYDROGEO)
+    for handler in tools:
         server.add_tool(handler)
     return server
 

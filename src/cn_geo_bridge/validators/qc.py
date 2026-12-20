@@ -7,7 +7,7 @@ import geopandas as gpd
 import pandas as pd
 from pyproj import CRS
 
-from ..models import SurveyPointQcReport
+from ..models import IssueLocation, SurveyPointQcReport
 from ..parsers._gpkg import _read_gpkg
 from ..parsers._qc import (
     Findings,
@@ -17,6 +17,7 @@ from ..parsers._qc import (
     number,
     read_table,
     read_text,
+    require_bool,
     text,
     validate_header_args,
     warn_unused_merge_flag,
@@ -29,15 +30,19 @@ from .crs import _coordinate_columns, _swapped_geographic, _swapped_projected
 
 def _dat(path: Path, encoding: str | None, warnings: list[str]) -> tuple[Table, set[int]]:
     """Keep malformed rows and any surplus fields for the flagged table."""
-    rows = [
-        tuple(line.split(","))
-        for line in read_text(path, encoding, warnings).splitlines()
-        if line.strip()
-    ]
+    rows = []
+    source_rows = []
+    for line_no, line in enumerate(read_text(path, encoding, warnings).splitlines(), 1):
+        if line.strip():
+            rows.append(tuple(line.split(",")))
+            source_rows.append(line_no)
     malformed = {i for i, row in enumerate(rows, 1) if len(row) != 5}
     width = max(5, max(map(len, rows), default=0))
     header = ["id", "code", "E", "N", "Z"] + [f"extra_{i + 1}" for i in range(width - 5)]
-    return Table(header, [row + (None,) * (width - len(row)) for row in rows]), malformed
+    return (
+        Table(header, [row + (None,) * (width - len(row)) for row in rows], source_rows),
+        malformed,
+    )
 
 
 def _gpkg(
@@ -110,6 +115,7 @@ def survey_point_qc(
     indices start at one for the first data record after the header band.
     """
     path = Path(input_path)
+    require_bool("highlight", highlight)
     validate_header_args(header_row, header_rows, suffix=path.suffix.lower())
     target = export_target(output_path, overwrite, path)
     check_tolerance("coord_tolerance", coord_tolerance)
@@ -176,12 +182,14 @@ def survey_point_qc(
         pair = (row[x_col], row[y_col]) if coords is None else coords[i - 1]
         x, y = map(number, pair or (None, None))
         if x is None or y is None or i in malformed:
+            bad_col = None if i in malformed else (x_col if x is None else y_col)
             findings.add(
                 "survey",
                 i,
                 identifier,
                 "missing_or_invalid_coord",
                 "Check DAT field count." if i in malformed else "Check finite XY values.",
+                column=bad_col,
             )
             continue
         if x == y == 0:
@@ -240,6 +248,33 @@ def survey_point_qc(
                 f"Check the different ID near this XY in row {matches[point.row]}.",
                 "warning",
             )
+    col_map = {
+        "missing_id": id_col,
+        "duplicate_id_conflict": id_col,
+        "duplicate_id_exact": id_col,
+        "same_coord_different_id": id_col,
+        "missing_or_invalid_elevation": z_col,
+        "out_of_bounds_z": z_col,
+        "missing_or_invalid_coord": x_col,
+        "zero_coord": x_col,
+        "out_of_bounds_xy": x_col,
+        "suspected_swapped_axes": x_col,
+    }
+    for issue in findings.issues:
+        raw_row = issue.row_index
+        col_name = (
+            issue.location.column
+            if issue.location is not None and issue.location.column is not None
+            else col_map.get(issue.code)
+        )
+        issue.location = IssueLocation(
+            source_file=path.name,
+            sheet=sheet_name if fmt == "xlsx" else (0 if fmt == "csv" else None),
+            source_row=table.source_row_for(raw_row) if raw_row is not None else None,
+            data_row=table.non_blank_row_for(raw_row) if raw_row is not None else None,
+            column=col_name,
+            record_id=issue.record_id,
+        )
     findings.issues.sort(key=lambda issue: issue.row_index or 0)
     invalid = {issue.row_index for issue in findings.issues if issue.severity == "error"}
     if target:

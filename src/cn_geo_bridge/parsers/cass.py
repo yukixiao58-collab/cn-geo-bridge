@@ -187,6 +187,8 @@ def cass_dat_bridge(
     layer: str = "cass_points",
 ) -> CassBridgeReport:
     """Convert one file, publishing a separate output only after validation."""
+    if type(strict) is not bool:
+        raise ValueError("strict must be a strict boolean (true or false)")
     source, target = Path(input_path), Path(output_path)
     check_target(target, overwrite, source)
     src, dst = source.suffix.lower(), target.suffix.lower()

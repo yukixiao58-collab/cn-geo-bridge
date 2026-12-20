@@ -3,11 +3,11 @@
 [![CI](https://github.com/yukixiao58-collab/cn-geo-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/yukixiao58-collab/cn-geo-bridge/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/cn-geo-bridge.svg)](https://pypi.org/project/cn-geo-bridge/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![M8ven Score](https://m8ven.ai/badge/mcp/yukixiao58-collab/cn-geo-bridge)](https://m8ven.ai/mcp/yukixiao58-collab/cn-geo-bridge?s=readme)
 
 用于中国测绘与地质数据的本地命令行工具和 MCP 服务。默认无需模型，结果以 JSON 返回。  
-Local CLI and MCP server for Chinese survey, GIS, hydrogeology and engineering-geology data. All fifteen tools work without a model and return JSON reports.
+Local CLI and MCP server for Chinese survey, GIS, hydrogeology and engineering-geology data. All sixteen tools work without a model and return JSON reports.
 
 | MCP | CLI | 功能 / Purpose |
 | --- | --- | --- |
@@ -24,6 +24,7 @@ Local CLI and MCP server for Chinese survey, GIS, hydrogeology and engineering-g
 | `borehole_strata_check` | `borehole-check` | 钻孔分层质检。Check CSV/XLSX intervals, optional collars, final depths and layer elevations. |
 | `pumping_test_check` | `pumping-check` | 抽水/水位试验质检。Check elapsed/datetime monotonicity, drawdown ($H_0-H$ or $D-D_0$), discharge and unit-mix risks. |
 | `geotech_lab_check` | `geotech-check` | 土工试验物理边界质检。Check moisture, Atterberg limits (incl. NP), saturation, void ratio, Gs, densities and sample depth. |
+| `discover_geology_project` | `discover-project` | 只读扫描项目文件夹、识别表角色并生成联检草案。Scan a local folder (no cell values) and draft a `project_check` mapping. |
 | `project_check` | `project-check` | 项目多表联检。Join collar, strata, sample intervals and water levels. |
 | `borehole_log` | `borehole-log` | 单孔 SVG 柱状图。Draw one measured-depth log to a new file. |
 
@@ -84,14 +85,17 @@ RQD 按单元格底层数值声明单位。Excel 百分比单元格显示 75%、
 
 For all five tracks use A3 with `landscape: true`. A4 portrait fits one additional track. Only single-page drafts are supported. Dense series or long labels can exceed capacity. Use separate sheets for different tests. The same engineering JSON object works with MCP and Python.
 
-## 项目联检 / Project checks (v1.2.0)
+## 项目发现与联检 / Project discovery & checks (v1.2.0 – v1.4.0)
 
-在项目目录中按 [project.json 示例](sample_data/project/project.json) 填写相对路径和列名。孔口表必填，另选至少一种明细表。先确认单位为米、深度基准一致、孔号存为文本。工具不会自动猜测文件角色或改写原表。
+当文件夹还没有 `project.json` 时，先运行只读项目预检（仅扫描顶层 CSV/XLSX、不递归、不跟随外部链接、绝不返回业务单元格原文）。角色明确时直接产出可传给 `project_check` 的 `draft_mapping`；遇到三列区间表（无法区分地层或取样）或水位单位/基准不明时，会列出 `confirmations` 等待确认。
 
 ```sh
+uv run cn-geo-bridge discover-project sample_data/engineering
 uv run cn-geo-bridge project-check sample_data/project
-uvx cn-geo-bridge@1.3.1 project-check ./my_project --detail-limit 20
+uvx cn-geo-bridge@1.4.0 project-check ./my_project --detail-limit 20
 ```
+
+若已编写 [project.json 示例](sample_data/project/project.json)，`discover-project` 会先校验清单再报告未覆盖文件。孔口表必填，另选至少一种明细表。先确认单位为米、深度基准一致、孔号存为文本。工具不会自动猜测文件角色或改写原表。
 
 示例返回 4 个错误和 3 个警告。按 `path`、`sheet`、`row_index`、`column` 定位，结合孔号、问题代码和建议复核。CSV 行号按记录计数（含表头和空行），Excel 按工作表行号计数，均从 1 开始。负水位埋深提示核实承压自流或基准。取样只支持有厚度的区间，不支持点样。
 
@@ -154,8 +158,8 @@ The single value yields `104.39588889`. Each coordinate table includes one inten
 
 ### 先检查，再转换 / Inspect before transforming
 
-`inspect-table` 默认预览 5 行，可用 `--preview-rows 0` 隐藏行预览，字段样本仍会返回。候选列只依据表头。<br>
-The preview accepts 0–50 rows. Each column still includes up to three samples, even at zero. Check `warnings`, `candidate_columns` and `omitted_rows`. Use `--source-encoding gbk` for known GBK input, `--sheet` for Excel or `--layer` for GeoPackage. Review conflicting sidecars or ambiguous text before exporting.
+`inspect-table` 默认预览 5 行，可用 `--no-samples`（MCP `include_samples=false`）开启保密无样值模式（同时省略 `preview_rows` 和各列 `sample_values`），并支持 `--max-columns`（默认 100）限制宽表返回列数。候选列只依据表头。<br>
+The preview accepts 0–50 rows. Set `include_samples=false` (CLI `--no-samples`) for confidential tables so no cell values appear in previews or column samples, and tune `max_columns` (1–500, default 100) for wide tables. Check `warnings`, `candidate_columns`, `omitted_rows` and `omitted_columns`. Use `--source-encoding gbk` for known GBK input, `--sheet` for Excel or `--layer` for GeoPackage. Review conflicting sidecars or ambiguous text before exporting.
 
 仅在确认原始资料的坐标系与轴顺序后使用 `reproject`。示例依据仅适用于合成样本。<br>
 Use the justification above only for this synthetic example. For real work, provide evidence for both CRSs from project records. Supply the same input and output extension. CSV and XLSX retain the source columns and append `x_reproj,y_reproj` (change with `--out-x-col` and `--out-y-col`). Excel keeps the other sheets. GPKG transforms the geometry of one selected layer, defaulting to the first. The new file contains only that layer. Any blocker aborts the export.
@@ -186,8 +190,8 @@ An explicit flag on either launcher overrides `CN_GEO_MCP_PROFILE`. Use one prof
 | --- | ---: | --- |
 | `core` | 8 | Default, first eight tools above |
 | `gis` | 10 | Core plus `survey_point_qc` and `coord_compare` |
-| `hydrogeo` | 13 | Core plus `borehole_strata_check`, `pumping_test_check`, `geotech_lab_check`, `project_check`, `borehole_log` |
-| `all` | 15 | Core plus all GIS and hydrogeology QC tools |
+| `hydrogeo` | 14 | Core plus `borehole_strata_check`, `pumping_test_check`, `geotech_lab_check`, `discover_geology_project`, `project_check`, `borehole_log` |
+| `all` | 16 | Core plus all GIS and hydrogeology QC tools |
 
 ```sh
 uv run cn-geo-bridge mcp --profile gis
@@ -205,7 +209,7 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["cn-geo-bridge@1.3.1", "mcp", "--profile", "all"]
+      "args": ["cn-geo-bridge@1.4.0", "mcp", "--profile", "all"]
     }
   }
 }
@@ -214,10 +218,11 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
 也可以在命令行直接零安装体验 / Try the CLI directly. Replace the sample path with a local table if running outside the checkout.
 
 ```sh
-uvx cn-geo-bridge@1.3.1 inspect-table sample_data/lizheng_geotech_sample.xlsx
-uvx cn-geo-bridge@1.3.1 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
-uvx cn-geo-bridge@1.3.1 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
-uvx cn-geo-bridge@1.3.1 geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
+uvx cn-geo-bridge@1.4.0 inspect-table sample_data/lizheng_geotech_sample.xlsx
+uvx cn-geo-bridge@1.4.0 discover-project sample_data/engineering
+uvx cn-geo-bridge@1.4.0 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
+uvx cn-geo-bridge@1.4.0 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
+uvx cn-geo-bridge@1.4.0 geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
 uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 ```
 
@@ -265,8 +270,8 @@ MCP 参数示例 / Example arguments for `reproject_coords` using pairs (up to 5
 }
 ```
 
-十一个工具都提供安全提示和结构化输出模式。表格检查和坐标预检只读，五个质检工具默认只读（提供输出路径时另存新文件）。单表命令支持 `--header-row` / `--header-rows`（1–5），双表命令提供带前缀的表头参数（`--strata-header-row`、`--collar-header-row`、`--baseline-header-row`、`--new-header-row`）。探查与质检工具还支持 `--fill-merged-data` 展开 Excel 数据区纵向合并单元格（绝不把表头值传播到数据行，未合并空单元格仍保留为空）。仅坐标清洗可选调用模型。<br>
-All fifteen tools publish MCP safety annotations and typed JSON output schemas. Inspection and preflight are read-only. Five other QC tools are read-only when `output_path` is omitted and support optional flagged local exports (with optional XLSX cell highlighting). Single-table commands support `--header-row` / `--header-rows` (1–5), while dual-table commands (`borehole-check`, `coord-compare`, and `geotech-check --collar`) expose prefixed header options (`--strata-header-row`, `--collar-header-row`, `--baseline-header-row`, `--new-header-row`). Inspection and QC tools also support opt-in `fill_merged_data` to propagate explicit Excel merged data cells (never propagating merges that cross the header boundary, and keeping unmerged blanks empty). `geotech_lab_check` requires explicit `ratio_unit` (`percent` or `fraction`) whenever moisture, Atterberg limit or saturation columns are mapped. Confirm before replacing any export. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
+全部十六个工具均发布 MCP 安全提示与结构化输出模式，握手返回实际包版本与当前 Profile 说明。所有布尔写开关（`overwrite`、`use_llm_fallback` 等）采用严格布尔校验。各质检工具附带统一 `location`（`source_file`、`sheet`、`source_row`、`data_row`、`column`、`record_id`）及 `category`，并支持无状态分页（`offset`、`cursor`、`issue_code`、`record_id`），输入变更时自动拒绝过期游标。<br>
+All sixteen tools publish MCP safety annotations and typed JSON output schemas, with package version and profile-aware server instructions on initialize. Write and opt-in switches (`overwrite`, `use_llm_fallback`, `include_samples`, etc.) enforce strict booleans. QC reports attach unified `location` (`source_file`, `sheet`, `source_row`, `data_row`, `column`, `record_id`) and canonical `category`, and support stateless pagination (`offset`, `cursor`, `issue_code`, `record_id`) with stale-input detection. Inspection, discovery and preflight are read-only; five QC tools are read-only when `output_path` is omitted and support optional flagged exports. Only coordinate cleaning offers optional model access. Client hints do not enforce consent.
 
 ## 可选本地转写 / Optional local transcription
 
@@ -303,3 +308,10 @@ Within each source, project variables take priority over `OPENAI_BASE_URL`, `OPE
 - MCP 的 `clean_dirty_coords`、`cass_dat_bridge` 默认仅返回前 50 行或前 50 个错误。可设 `detail_limit` 为 0–500。总数和文件内容不受限制。Check `omitted_rows` or `omitted_errors` for truncation. CLI reports retain full details.
 - 编码同时可解读为 UTF-8 和 GB18030 时，请检查 `warnings`。自动模式仍优先 UTF-8，已知 GBK 来源请指定 `--source-encoding gbk`。Ambiguous bytes can produce incorrect text. Verify the source encoding before using the export.
 - 文件 CRS 与声明冲突、未知投影模式或非二维 CRS 会阻止重投影。预检无法证明坐标系正确。Verify the survey metadata even when preflight passes.
+
+## 开源协议与商业授权 / License & Commercial Licensing
+
+- **自 `v1.4.0` 起，本项目采用 GNU Affero General Public License v3.0 only（`AGPL-3.0-only`）开源协议**，完整条款见 [LICENSE](LICENSE)。
+- 历史版本 `v1.3.1` 及更早版本保持其发布时的原 MIT 协议不变。
+- **商业双授权 / Commercial Licensing**：如果你希望将本项目集成到闭源商业软件、私有化商业交付产品，或以商业在线服务形式对外提供并免除 AGPL-3.0 的源码公开义务，请通过 GitHub 仓库联系作者获取商业授权。  
+  Starting from `v1.4.0`, this project is licensed under **AGPL-3.0-only** (see [LICENSE](LICENSE)); releases `v1.3.1` and earlier remain under their original MIT license. For proprietary integration, closed-source distribution, or commercial services without AGPL-3.0 copyleft obligations, please contact the author via the repository for a separate commercial license.

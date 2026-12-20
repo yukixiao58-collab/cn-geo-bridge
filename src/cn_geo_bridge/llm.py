@@ -108,6 +108,8 @@ def clean_dirty_coords_with_fallback(
     client: httpx.Client | None = None,
 ) -> CoordParseResult:
     """Retry syntax failures only. Never let a model correct invalid numbers."""
+    if type(use_llm_fallback) is not bool:
+        raise ValueError("use_llm_fallback must be a strict boolean (true or false)")
     result = clean_dirty_coords(raw)
     if not use_llm_fallback or result.error != SYNTAX_ERROR:
         return result
@@ -136,6 +138,10 @@ def clean_coordinates(
     header_rows: int = 1,
 ) -> CoordParseResult | CsvCleanReport:
     """Shared CLI and MCP dispatch for one coordinate or one table."""
+    if type(overwrite) is not bool:
+        raise ValueError("overwrite must be a strict boolean (true or false)")
+    if type(use_llm_fallback) is not bool:
+        raise ValueError("use_llm_fallback must be a strict boolean (true or false)")
     if raw is not None and input_path is None and output_path is None:
         if (header_row, header_rows) != (1, 1):
             raise ValueError("header_row and header_rows apply only to CSV or XLSX files")

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pyproj import CRS
 
-from ..models import CoordCompareReport, McpCoordCompareReport, QcIssue
+from ..models import CoordCompareReport, IssueLocation, McpCoordCompareReport, QcIssue
 from ..parsers._qc import (
     Findings,
     Table,
@@ -17,6 +17,7 @@ from ..parsers._qc import (
     export_target,
     number,
     read_table,
+    require_bool,
     text,
     validate_header_args,
     warn_unused_merge_flag,
@@ -51,7 +52,7 @@ def _read_points(
     header_row: int,
     header_rows: int,
     fill_merged_data: bool,
-) -> tuple[list[_Point], CRS | None]:
+) -> tuple[list[_Point], CRS | None, Table]:
     """Read all source rows, including rows that cannot participate in a match."""
     suffix = path.suffix.lower()
     malformed: set[int] = set()
@@ -87,12 +88,14 @@ def _read_points(
         if i in malformed:
             x = y = None
         if x is None or y is None:
+            bad_col = None if i in malformed else (x_col if x is None else y_col)
             findings.add(
                 source,
                 i,
                 identifier,
                 "missing_or_invalid_coord",
                 "Check DAT field count." if i in malformed else "Check finite XY values.",
+                column=bad_col,
             )
         z = None
         if z_col is not None:
@@ -107,7 +110,7 @@ def _read_points(
                     "error" if text(row[z_col]) else "warning",
                 )
         points.append(_Point(i, identifier, x, y, z))
-    return points, crs
+    return points, crs, table
 
 
 def _check_units(
@@ -233,6 +236,7 @@ def coord_compare(
     Setting z_tolerance=None retains Z statistics without applying a threshold.
     """
     base_path, new_path = Path(baseline_path), Path(new_path)
+    require_bool("highlight", highlight)
     validate_header_args(baseline_header_row, baseline_header_rows, suffix=base_path.suffix.lower())
     validate_header_args(new_header_row, new_header_rows, suffix=new_path.suffix.lower())
     target = export_target(output_path, overwrite, base_path, new_path)
@@ -250,7 +254,7 @@ def coord_compare(
 
     findings = Findings()
     warn_unused_merge_flag(fill_merged_data, findings.warnings, base_path, new_path)
-    baseline, base_crs = _read_points(
+    baseline, base_crs, base_table = _read_points(
         base_path,
         "baseline",
         findings,
@@ -265,7 +269,7 @@ def coord_compare(
         baseline_header_rows,
         fill_merged_data,
     )
-    new, new_crs = _read_points(
+    new, new_crs, new_table = _read_points(
         new_path,
         "new",
         findings,
@@ -386,6 +390,42 @@ def coord_compare(
         # Scale before squaring to avoid overflow for large finite differences.
         rmse = maximum * math.sqrt(
             math.fsum((d / maximum) ** 2 for d in distances) / len(distances)
+        )
+    base_id_name = "id" if base_format == "dat" else id_col
+    new_id_name = "id" if new_format == "dat" else (id_col if new_id_col is None else new_id_col)
+    for issue in findings.issues:
+        is_new = issue.source == "new"
+        src_path = new_path if is_new else base_path
+        src_fmt = new_format if is_new else base_format
+        src_sheet = new_sheet_name if is_new else baseline_sheet_name
+        src_table = new_table if is_new else base_table
+        data_row = issue.row_index
+        col_name = (
+            issue.location.column
+            if issue.location is not None and issue.location.column is not None
+            else None
+        )
+        if col_name is None:
+            if issue.code in {
+                "missing_id",
+                "duplicate_id",
+                "duplicate_id_baseline",
+                "duplicate_id_new",
+                "added_point",
+                "removed_point",
+            }:
+                col_name = new_id_name if is_new else base_id_name
+            elif issue.code in {"missing_or_invalid_elevation", "z_exceeds_tolerance"}:
+                col_name = new_z if is_new else base_z
+            elif issue.code in {"missing_or_invalid_coord", "xy_exceeds_tolerance"}:
+                col_name = (x_col if new_x_col is None else new_x_col) if is_new else x_col
+        issue.location = IssueLocation(
+            source_file=src_path.name,
+            sheet=src_sheet if src_fmt == "xlsx" else (0 if src_fmt == "csv" else None),
+            source_row=src_table.source_row_for(data_row) if data_row is not None else None,
+            data_row=src_table.non_blank_row_for(data_row) if data_row is not None else None,
+            column=col_name,
+            record_id=issue.record_id,
         )
     if target:
         flags = _joined_flags(joined, findings.issues)

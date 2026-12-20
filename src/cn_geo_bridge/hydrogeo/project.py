@@ -7,8 +7,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..models import QcIssue
-from ..parsers._qc import Findings, check_tolerance, number, read_table, text
+from ..models import IssueLocation, QcIssue
+from ..parsers._qc import (
+    Findings,
+    check_tolerance,
+    fingerprint_request,
+    issue_category,
+    number,
+    paginate_issues,
+    read_table,
+    text,
+)
 from .borehole import _continuity, _Interval
 
 
@@ -60,6 +69,11 @@ class ProjectReport(BaseModel):
     issues: list[ProjectIssue]
     truncated: bool
     warnings: list[str]
+    total_issues: int = 0
+    offset: int = 0
+    next_offset: int | None = None
+    next_cursor: str | None = None
+    dataset_fingerprint: str | None = None
 
 
 def project_check(
@@ -68,6 +82,10 @@ def project_check(
     mapping: Project | None = None,
     depth_tolerance: float = 1e-4,
     detail_limit: int | None = None,
+    offset: int = 0,
+    cursor: str | None = None,
+    issue_code: str | None = None,
+    record_id: str | None = None,
 ) -> ProjectReport:
     """Join explicit CSV/XLSX sources by trimmed case-sensitive text ID, in metres."""
     check_tolerance("depth_tolerance", depth_tolerance)
@@ -83,10 +101,12 @@ def project_check(
         raise ValueError("Map at least one of strata, samples or water")
     counts: Counter[str] = Counter()
     rows: dict[str, int] = {}
-    issues: list[ProjectIssue] = []
+    all_issues: list[ProjectIssue] = []
     warnings: list[str] = []
     errors = 0
     tol = depth_tolerance
+    participating_paths: list[tuple[str, Path]] = []
+    data_row_map: dict[tuple[str, int], int] = {}
 
     def records(
         role: str, spec: Source, *cols: str
@@ -100,6 +120,7 @@ def project_check(
         path = (root / relative).resolve()
         if not path.is_relative_to(root):
             raise ValueError(f"{role}: expected a relative path inside the project")
+        participating_paths.append((role, path))
         notes: list[str] = []
         table = read_table(
             path,
@@ -116,6 +137,7 @@ def project_check(
         for i, values in enumerate(table.rows, spec.header_row + spec.header_rows):
             if any(map(text, values)):
                 rows[role] += 1
+                data_row_map[(role, i)] = rows[role]
                 row = dict(zip(table.header, values, strict=True))
                 yield i, text(row[spec.id_col]), row
         if not rows[role]:
@@ -136,20 +158,29 @@ def project_check(
         nonlocal errors
         counts[code] += 1
         errors += severity == "error"
-        if detail_limit is None or len(issues) < detail_limit:
-            issues.append(
-                ProjectIssue(
-                    source=role,
-                    path=spec.path,
+        data_row = data_row_map.get((role, i))
+        all_issues.append(
+            ProjectIssue(
+                source=role,
+                path=spec.path,
+                sheet=spec.sheet,
+                row_index=i,
+                record_id=bh or None,
+                column=col,
+                code=code,
+                category=issue_category(code),
+                message=message,
+                severity=severity,
+                location=IssueLocation(
+                    source_file=spec.path,
                     sheet=spec.sheet,
-                    row_index=i,
-                    record_id=bh or None,
+                    source_row=i,
+                    data_row=data_row,
                     column=col,
-                    code=code,
-                    message=message,
-                    severity=severity,
-                )
+                    record_id=bh or None,
+                ),
             )
+        )
 
     collar = mapping.collar
     depths: dict[str, float | None] = {}
@@ -331,12 +362,34 @@ def project_check(
                     issue.message,
                     issue.severity,
                 )
+    fingerprint = fingerprint_request(
+        participating_paths,
+        {
+            "tool": "project_check",
+            "mapping": mapping.model_dump(),
+            "depth_tolerance": depth_tolerance,
+        },
+    )
+    page, total_matching, effective_offset, _, next_offset, next_cursor = paginate_issues(
+        all_issues,
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fingerprint,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
     return ProjectReport(
         rows=rows,
         error_count=errors,
         warning_count=counts.total() - errors,
         issue_counts=dict(counts),
-        issues=issues,
-        truncated=len(issues) < counts.total(),
+        issues=page,
+        truncated=effective_offset + len(page) < total_matching,
         warnings=warnings,
+        total_issues=total_matching,
+        offset=effective_offset,
+        next_offset=next_offset,
+        next_cursor=next_cursor,
+        dataset_fingerprint=fingerprint,
     )

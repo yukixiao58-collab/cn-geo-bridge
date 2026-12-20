@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 
-from ..models import BoreholeStrataQcReport
+from ..models import BoreholeStrataQcReport, IssueLocation
 from ..parsers._qc import (
     MISSING_MARKERS,
     Findings,
@@ -14,6 +14,7 @@ from ..parsers._qc import (
     export_target,
     number,
     read_table,
+    require_bool,
     text,
     warn_unused_merge_flag,
     write_flags,
@@ -226,6 +227,7 @@ def borehole_strata_check(
 ) -> BoreholeStrataQcReport:
     """Check a strata table alone or join collars by trimmed, case-sensitive borehole ID."""
     path = Path(strata_path)
+    require_bool("highlight", highlight)
     collar = Path(collar_path) if collar_path is not None else None
     inputs = (path, collar) if collar else (path,)
     target = export_target(output_path, overwrite, *inputs)
@@ -256,8 +258,12 @@ def borehole_strata_check(
     ids = {text(row[bh_id_col]) for row in strata.records()} - {""}
     metadata: dict[str, _Meta] = {}
     collar_count = 0
+    collar_table: Table | None = None
+    collar_id_name = collar_bh_id_col or bh_id_col
+    collar_elev_name: str | None = collar_elev_col
+    collar_final_name: str | None = final_depth_col
     if collar:
-        table = read_table(
+        collar_table = read_table(
             collar,
             collar_sheet_name,
             source_encoding,
@@ -266,16 +272,18 @@ def borehole_strata_check(
             header_rows=collar_header_rows,
             fill_merged_data=fill_merged_data,
         )
-        collar_count = len(table.rows)
+        collar_count = len(collar_table.rows)
         elevation = collar_table_elev_col or collar_elev_col
         final = collar_final_depth_col or final_depth_col
-        if elevation is None and "collar_elev" in table.header:
+        if elevation is None and "collar_elev" in collar_table.header:
             elevation = "collar_elev"
-        if final is None and "final_depth" in table.header:
+        if final is None and "final_depth" in collar_table.header:
             final = "final_depth"
+        collar_elev_name = elevation
+        collar_final_name = final
         metadata = _collars(
-            table,
-            collar_bh_id_col or bh_id_col,
+            collar_table,
+            collar_id_name,
             collar_x_col,
             collar_y_col,
             elevation,
@@ -359,10 +367,26 @@ def borehole_strata_check(
             bottom is not None and bottom < 0
         )
         if negative:
-            findings.add("strata", i, bh, "negative_depth", "Check negative depth values.")
-        if top is None or bottom is None:
+            neg_col = (
+                top_depth_col if (top is not None and top < -depth_tolerance) else bottom_depth_col
+            )
             findings.add(
-                "strata", i, bh, "invalid_depth_value", "Supply finite top and bottom depths."
+                "strata",
+                i,
+                bh,
+                "negative_depth",
+                "Check negative depth values.",
+                column=neg_col,
+            )
+        if top is None or bottom is None:
+            bad_col = top_depth_col if top is None else bottom_depth_col
+            findings.add(
+                "strata",
+                i,
+                bh,
+                "invalid_depth_value",
+                "Supply finite top and bottom depths.",
+                column=bad_col,
             )
             continue
         if bottom <= top:
@@ -405,6 +429,60 @@ def borehole_strata_check(
 
     for bh, intervals in groups.items():
         _continuity(bh, intervals, metadata.get(bh, _Meta()).final, depth_tolerance, findings)
+    strata_cols = {
+        "missing_bh_id": bh_id_col,
+        "orphan_borehole_id": bh_id_col,
+        "missing_lithology": lithology_col,
+        "exceeds_final_depth": bottom_depth_col,
+        "incomplete_final_depth": bottom_depth_col,
+        "non_positive_thickness": bottom_depth_col,
+        "negative_depth": top_depth_col,
+        "invalid_depth_value": top_depth_col,
+        "strata_gap": top_depth_col,
+        "strata_overlap": top_depth_col,
+        "nonzero_start_depth": top_depth_col,
+        "unsorted_strata": top_depth_col,
+        "invalid_thickness_value": thickness_col,
+        "non_positive_recorded_thickness": thickness_col,
+        "thickness_mismatch": thickness_col,
+        "invalid_final_depth": final_depth_col,
+        "missing_or_invalid_collar_elev": collar_elev_col,
+    }
+    collar_cols = {
+        "missing_bh_id": collar_id_name,
+        "duplicate_borehole_id": collar_id_name,
+        "collar_without_strata": collar_id_name,
+        "missing_or_invalid_collar_coord": collar_x_col or collar_y_col,
+        "missing_or_invalid_collar_elev": collar_elev_name,
+        "invalid_final_depth": collar_final_name,
+    }
+    for issue in findings.issues:
+        is_collar = issue.source == "collar" and collar is not None and collar_table is not None
+        src_path = collar if is_collar else path
+        src_table = collar_table if is_collar else strata
+        src_sheet = collar_sheet_name if is_collar else strata_sheet_name
+        col_map = collar_cols if is_collar else strata_cols
+        col_name = (
+            issue.location.column
+            if issue.location is not None and issue.location.column is not None
+            else col_map.get(issue.code)
+        )
+        if col_name is None and issue.code in {"invalid_elevation_value", "elevation_mismatch"}:
+            if top_elev_col and top_elev_col in issue.message:
+                col_name = top_elev_col
+            elif bottom_elev_col and bottom_elev_col in issue.message:
+                col_name = bottom_elev_col
+        raw_row = issue.row_index
+        source_row = src_table.source_row_for(raw_row) if raw_row is not None else None
+        data_row = src_table.non_blank_row_for(raw_row) if raw_row is not None else None
+        issue.location = IssueLocation(
+            source_file=src_path.name,
+            sheet=0 if src_path.suffix.lower() == ".csv" else src_sheet,
+            source_row=source_row,
+            data_row=data_row,
+            column=col_name,
+            record_id=issue.record_id,
+        )
     findings.issues.sort(key=lambda issue: (issue.source != "collar", issue.row_index or 0))
     if target:
         write_flags(strata, findings.issues, "strata", target, overwrite, highlight=highlight)

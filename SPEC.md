@@ -39,8 +39,8 @@ Two cross-cutting tools needed by both GIS and hydrogeology/geology workflows, p
 ### MCP Profile Selection (v0.3.0+)
 - `cn-geo-bridge mcp` / `--profile core`: Core 8 tools (`detect_geology_table`, `suggest_column_mapping`, `clean_dirty_coords`, `cass_dat_bridge`, `fix_cn_encoding`, `crs_preflight_check`, `inspect_table`, `reproject_coords`).
 - `--profile gis`: Core + GIS/surveying QC tools (`survey_point_qc`, `coord_compare` — 10 tools in v1.1.0).
-- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (`borehole_strata_check`, `pumping_test_check`, `geotech_lab_check` — plus `project_check`, `borehole_log`, 13 tools in v1.3.0).
-- `--profile all`: All registered tools (15 tools in v1.3.0).
+- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (`borehole_strata_check`, `pumping_test_check`, `geotech_lab_check`, `discover_geology_project`, `project_check`, `borehole_log` — 14 tools in v1.4.0).
+- `--profile all`: All registered tools (16 tools in v1.4.0).
 
 ---
 
@@ -130,3 +130,33 @@ Extend borehole_log engineering drafts with optional water, samples, SPT,
 DPT and RQD sources and landscape orientation. Join explicit tables by ID,
 preserve reported quantities, display measured positions at the log scale
 and expose per-track counts. No interpretation, corrections or extrapolation.
+
+## v1.4.0 MCP native workflow, safety and project discovery
+
+16. `discover_geology_project` (hydrogeo/all) scans top-level CSV/XLSX files
+in one local folder without recursing or following external symlinks, never
+returning cell values. Validates `project.json` when present; otherwise returns
+table roles, candidate roles for ambiguous depth-interval tables, confirmations
+and a `Project`-compatible `draft_mapping` only when unambiguous.
+
+Cross-cutting v1.4.0 MCP improvements:
+- Strict boolean validation (`StrictBool`) for `overwrite`, `use_llm_fallback`,
+  `fill_merged_data`, `strict`, `highlight` and `include_samples`.
+- Ambiguous three-column depth-interval tables (`bh_id`, `top_depth`,
+  `bottom_depth` without lithology/thickness) return `table_type="unknown"`,
+  `candidate_roles=["strata", "samples"]` and explicit confirmations rather
+  than auto-recommending `borehole_strata_check`.
+- `detect_geology_table` reports `candidate_roles`, `available_in_profile`,
+  `required_profiles` and warnings; `suggest_column_mapping` additionally
+  provides `confirmations`, ready-to-reuse `suggested_params`, and
+  `missing_required_inputs`, and runs full column validation even when
+  `detail_limit=0`.
+- `inspect_table` supports `include_samples=False` (omitting both `preview_rows`
+  and `sample_values` for confidential data) and `max_columns` (default 100).
+- Unified `IssueLocation` (`source_file`, `sheet`, `source_row`, `data_row`,
+  `column`, `record_id`) and canonical `category` across QC tools, plus
+  stateless pagination (`offset`, `cursor`, `issue_code`, `record_id`,
+  `dataset_fingerprint`) rejecting stale cursors when inputs change.
+- MCP handshake reports the `cn-geo-bridge` package version and concise
+  profile-aware server instructions. Drafting features (`borehole_log`) stay
+  frozen as single-page review drafts; DXF/CAD export remains out of scope.

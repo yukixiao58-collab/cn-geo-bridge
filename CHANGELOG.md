@@ -3,6 +3,27 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [1.4.0] - 2026-12-21
+
+### Added
+
+- 新增只读项目预检入口 `discover_geology_project`（CLI `discover-project`，加入 `hydrogeo`/`all`，总工具数增至 16 个）：单层扫描本地 CSV/XLSX、绝不返回业务单元格原文、校验已有 `project.json` 并在角色无歧义时生成可直接传给 `project_check` 的 `draft_mapping`。
+- `inspect_table` 新增保密无样值模式（`include_samples=False` / CLI `--no-samples`）和宽表列数上限（`max_columns`，默认 100）。
+- `detect_geology_table` 与 `suggest_column_mapping` 新增 `candidate_roles`、`available_in_profile`、`required_profiles`、可直接复用的 `suggested_params` 草案及 `missing_required_inputs`。
+- 各质检工具统一附加 `IssueLocation`（`source_file`、`sheet`、`source_row`、`data_row`、`column`、`record_id`）及规范 `category`，并支持无状态分页（`offset`、`cursor`、`issue_code`、`record_id`、`dataset_fingerprint`），输入或过滤条件变更时自动拒绝过期游标。
+- MCP 握手现返回真实包版本与分 Profile 的服务端 `instructions`。
+
+### Fixed
+
+- 为 `overwrite`、`use_llm_fallback`、`fill_merged_data`、`strict`、`highlight`、`include_samples` 实行严格布尔校验（MCP 与 Python API 双重拦截），杜绝 `"yes"` / `1` 等隐式真值转换。
+- 修复三列区间表（`bh_id, top_depth, bottom_depth`）被误判为 `strata` 并推荐 `borehole_strata_check` 的问题，现返回角色歧义并要求显式确认。
+- 修复 `suggest_column_mapping(..., detail_limit=0)` 跳过数据校验导致丢失 `blocked` 阻断项的问题。
+- 在任何可选文件导出前前置校验分页 `cursor`/`offset`，防止无效续读请求产生写入副作用。
+
+### Changed
+
+- **协议变更**：自 `v1.4.0` 起由 MIT 切换为 `AGPL-3.0-only`（附商业双授权说明）；`v1.3.1` 及更早版本保持原 MIT 协议不变。
+
 ## [1.3.1] - 2026-12-20
 
 - 工程柱状图新增可选水位、取样、标贯、动探和 RQD 栏，支持横向图幅。

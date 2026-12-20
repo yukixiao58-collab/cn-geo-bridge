@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from ..models import GeotechLabQcReport, McpGeotechLabQcReport
+from ..models import GeotechLabQcReport, IssueLocation, McpGeotechLabQcReport
 from ..parsers._qc import (
     MISSING_MARKERS,
     Findings,
@@ -14,6 +14,7 @@ from ..parsers._qc import (
     export_target,
     number,
     read_table,
+    require_bool,
     text,
     warn_unused_merge_flag,
     write_flags,
@@ -238,6 +239,7 @@ def geotech_lab_check(
         raise ValueError("bh_id_col is required when collar_path is supplied")
 
     inputs = (path, collar_file) if collar_file is not None else (path,)
+    require_bool("highlight", highlight)
     target = export_target(output_path, overwrite, *inputs)
 
     findings = Findings()
@@ -256,6 +258,7 @@ def geotech_lab_check(
         findings.warnings.append("Geotechnical lab table contains no data rows.")
 
     collars: dict[str, float | None] | None = None
+    collar_table = None
     if collar_file is not None:
         collar_table = read_table(
             collar_file,
@@ -310,7 +313,12 @@ def geotech_lab_check(
             bot_d, bad_bot, _ = _parse_optional_number(row, bottom_depth_col)
             if bad_top:
                 findings.add(
-                    "geotech", i, sid, "invalid_sample_depth", f"Invalid number in {top_depth_col}."
+                    "geotech",
+                    i,
+                    sid,
+                    "invalid_sample_depth",
+                    f"Invalid number in {top_depth_col}.",
+                    column=top_depth_col,
                 )
             if bad_bot:
                 findings.add(
@@ -319,6 +327,7 @@ def geotech_lab_check(
                     sid,
                     "invalid_sample_depth",
                     f"Invalid number in {bottom_depth_col}.",
+                    column=bottom_depth_col,
                 )
         if top_d is not None and top_d < -depth_tolerance:
             findings.add(
@@ -327,6 +336,7 @@ def geotech_lab_check(
                 sid,
                 "negative_sample_depth",
                 f"Negative depth {top_d} in {depth_range_col or top_depth_col}.",
+                column=depth_range_col or top_depth_col,
             )
         if bot_d is not None and bot_d < -depth_tolerance:
             findings.add(
@@ -335,6 +345,7 @@ def geotech_lab_check(
                 sid,
                 "negative_sample_depth",
                 f"Negative depth {bot_d} in {depth_range_col or bottom_depth_col}.",
+                column=depth_range_col or bottom_depth_col,
             )
         if top_d is not None and bot_d is not None and bot_d < top_d - depth_tolerance:
             findings.add(
@@ -429,6 +440,7 @@ def geotech_lab_check(
                 sid,
                 "negative_atterberg_limit",
                 f"Negative liquid limit {wl_val}.",
+                column=liquid_limit_col,
             )
         if wp_pct is not None and wp_pct < 0:
             findings.add(
@@ -437,6 +449,7 @@ def geotech_lab_check(
                 sid,
                 "negative_atterberg_limit",
                 f"Negative plastic limit {wp_val}.",
+                column=plastic_limit_col,
             )
         if ip_val is not None and ip_val <= 0:
             findings.add(
@@ -589,11 +602,21 @@ def geotech_lab_check(
             )
         if rho_val is not None and rho_val <= 0:
             findings.add(
-                "geotech", i, sid, "non_positive_density", f"Wet density {rho_val} must be > 0."
+                "geotech",
+                i,
+                sid,
+                "non_positive_density",
+                f"Wet density {rho_val} must be > 0.",
+                column=wet_density_col,
             )
         if rhod_val is not None and rhod_val <= 0:
             findings.add(
-                "geotech", i, sid, "non_positive_density", f"Dry density {rhod_val} must be > 0."
+                "geotech",
+                i,
+                sid,
+                "non_positive_density",
+                f"Dry density {rhod_val} must be > 0.",
+                column=dry_density_col,
             )
         if gamma_val is not None:
             if gamma_val <= 0:
@@ -697,6 +720,67 @@ def geotech_lab_check(
                     "warning",
                 )
 
+    geotech_cols = {
+        "missing_sample_id": sample_id_col,
+        "duplicate_sample_id": sample_id_col,
+        "missing_bh_id": bh_id_col,
+        "orphan_borehole_id": bh_id_col,
+        "invalid_sample_depth": depth_range_col or top_depth_col or bottom_depth_col,
+        "negative_sample_depth": depth_range_col or top_depth_col or bottom_depth_col,
+        "inverted_sample_depth": bottom_depth_col or depth_range_col,
+        "sample_exceeds_final_depth": bottom_depth_col or depth_range_col or top_depth_col,
+        "negative_moisture": moisture_col,
+        "extreme_moisture": moisture_col,
+        "negative_atterberg_limit": liquid_limit_col or plastic_limit_col,
+        "non_positive_plasticity_index": plasticity_index_col,
+        "plastic_limit_ge_liquid_limit": plastic_limit_col or liquid_limit_col,
+        "plasticity_index_mismatch": plasticity_index_col,
+        "liquidity_index_mismatch": liquidity_index_col,
+        "saturation_out_of_bounds": saturation_col,
+        "non_positive_void_ratio": void_ratio_col,
+        "extreme_void_ratio": void_ratio_col,
+        "non_positive_specific_gravity": specific_gravity_col,
+        "extreme_specific_gravity": specific_gravity_col,
+        "non_positive_density": wet_density_col or dry_density_col,
+        "extreme_density": wet_density_col or dry_density_col,
+        "dry_density_gt_wet_density": dry_density_col,
+        "dry_density_moisture_mismatch": dry_density_col,
+        "non_positive_unit_weight": unit_weight_col,
+        "unit_weight_density_mismatch": unit_weight_col,
+        "void_ratio_density_mismatch": dry_density_col or void_ratio_col,
+        "phase_relation_mismatch": saturation_col,
+    }
+    collar_cols = {
+        "missing_bh_id": collar_bh_id_col or bh_id_col,
+        "duplicate_borehole_id": collar_bh_id_col or bh_id_col,
+        "invalid_final_depth": collar_final_depth_col or "final_depth",
+    }
+    for issue in findings.issues:
+        is_collar = (
+            issue.source == "collar" and collar_file is not None and collar_table is not None
+        )
+        src_path = collar_file if is_collar else path
+        src_table = collar_table if is_collar else table
+        src_sheet = collar_sheet_name if is_collar else sheet_name
+        raw_row = issue.row_index
+        col_name = (
+            issue.location.column
+            if issue.location is not None and issue.location.column is not None
+            else (collar_cols if is_collar else geotech_cols).get(issue.code)
+        )
+        if col_name is None and not is_collar:
+            for candidate in measurement_cols:
+                if candidate in issue.message:
+                    col_name = candidate
+                    break
+        issue.location = IssueLocation(
+            source_file=src_path.name,
+            sheet=0 if src_path.suffix.lower() == ".csv" else src_sheet,
+            source_row=src_table.source_row_for(raw_row) if raw_row is not None else None,
+            data_row=src_table.non_blank_row_for(raw_row) if raw_row is not None else None,
+            column=col_name,
+            record_id=issue.record_id,
+        )
     if target is not None:
         write_flags(table, findings.issues, "geotech", target, overwrite, highlight=highlight)
 

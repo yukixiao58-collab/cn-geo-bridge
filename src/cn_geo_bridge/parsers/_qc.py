@@ -1,6 +1,9 @@
 """Shared read-only QC input, issue accounting and staged flagged tables."""
 
+import base64
 import csv
+import hashlib
+import json
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
@@ -8,18 +11,239 @@ from dataclasses import dataclass, field
 from io import StringIO
 from itertools import islice, zip_longest
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 import openpyxl
 from openpyxl.styles import PatternFill
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet.worksheet import Worksheet
 
-from ..models import QcIssue
+from ..models import IssueLocation, QcIssue
 from ._output import check_target, staged_output
 from .encoding import _detect_source
 
 MISSING_MARKERS = {"/", "-", "--", "—", "–", "na", "n/a", "null", "none", "无"}
+
+_CATEGORY_MAP: dict[str, str] = {
+    "orphan_borehole_id": "unmatched_borehole_id",
+    "unknown_bh_id": "unmatched_borehole_id",
+    "exceeds_final_depth": "depth_beyond_final",
+    "strata_beyond_final": "depth_beyond_final",
+    "samples_beyond_final": "depth_beyond_final",
+    "water_beyond_final": "depth_beyond_final",
+    "sample_exceeds_final_depth": "depth_beyond_final",
+    "invalid_top": "invalid_depth_interval",
+    "invalid_bottom": "invalid_depth_interval",
+    "negative_depth": "invalid_depth_interval",
+    "invalid_depth_value": "invalid_depth_interval",
+    "non_positive_thickness": "invalid_depth_interval",
+    "invalid_sample_depth": "invalid_depth_interval",
+    "negative_sample_depth": "invalid_depth_interval",
+    "inverted_sample_depth": "invalid_depth_interval",
+}
+
+_IssueT = TypeVar("_IssueT", bound=QcIssue)
+
+
+def require_bool(name: str, value: object) -> None:
+    """Reject implicit truthy/falsy coercion such as 'yes', 'false', 1, or 0."""
+    if type(value) is not bool:
+        raise ValueError(f"{name} must be a strict boolean (true or false)")
+
+
+def check_csv_quotes(raw_text: str) -> None:
+    """Reject CSV text with an unclosed quoted field (RFC 4180 field-start quotes)."""
+    in_quotes = False
+    at_field_start = True
+    i = 0
+    n = len(raw_text)
+    while i < n:
+        ch = raw_text[i]
+        if in_quotes:
+            if ch == '"':
+                if i + 1 < n and raw_text[i + 1] == '"':
+                    i += 2
+                    continue
+                in_quotes = False
+        else:
+            if at_field_start and ch == '"':
+                in_quotes = True
+                at_field_start = False
+            elif ch in ",\r\n":
+                at_field_start = True
+            else:
+                at_field_start = False
+        i += 1
+    if in_quotes:
+        raise ValueError("Malformed CSV: unclosed quoted field.")
+
+
+def issue_category(code: str) -> str:
+    """Map tool-specific issue codes onto a canonical cross-tool category."""
+    return _CATEGORY_MAP.get(code, code)
+
+
+def fingerprint_files(*paths: str | Path | None, extra_context: str | None = None) -> str:
+    """Compute a short deterministic fingerprint covering files and optional query context."""
+    digest = hashlib.sha256()
+    seen: set[Path] = set()
+    resolved: list[Path] = []
+    for item in paths:
+        if item is None:
+            continue
+        p = Path(item).resolve()
+        if p not in seen and p.is_file():
+            seen.add(p)
+            resolved.append(p)
+    for p in sorted(resolved, key=lambda x: str(x).casefold()):
+        digest.update(str(p).encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(p.read_bytes())
+        digest.update(b"\0")
+    if extra_context is not None:
+        digest.update(b"ctx:")
+        digest.update(extra_context.encode("utf-8"))
+        digest.update(b"\0")
+    return digest.hexdigest()[:16]
+
+
+def fingerprint_request(
+    named_paths: Sequence[tuple[str, str | Path | None]],
+    params: dict[str, object],
+) -> str:
+    """Compute a role-preserving fingerprint over input files and all QC parameters."""
+    digest = hashlib.sha256()
+    for role, item in named_paths:
+        digest.update(f"role:{role}\0".encode())
+        if item is None:
+            digest.update(b"none\0")
+            continue
+        p = Path(item).resolve()
+        digest.update(str(p).encode("utf-8"))
+        digest.update(b"\0")
+        if p.is_file():
+            digest.update(p.read_bytes())
+        else:
+            digest.update(b"missing")
+        digest.update(b"\0")
+    canonical = json.dumps(params, sort_keys=True, separators=(",", ":"), default=str)
+    digest.update(b"params:")
+    digest.update(canonical.encode("utf-8"))
+    digest.update(b"\0")
+    return digest.hexdigest()[:16]
+
+
+def encode_cursor(
+    offset: int,
+    fingerprint: str,
+    *,
+    issue_code: str | None = None,
+    record_id: str | None = None,
+) -> str:
+    payload = json.dumps(
+        {"o": offset, "fp": fingerprint, "ic": issue_code, "rid": record_id},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(payload).decode("ascii")
+
+
+def decode_cursor(
+    cursor: str,
+    expected_fingerprint: str,
+    *,
+    issue_code: str | None = None,
+    record_id: str | None = None,
+) -> int:
+    if not isinstance(cursor, str) or not cursor:
+        raise ValueError("Invalid pagination cursor.")
+    try:
+        raw = base64.urlsafe_b64decode(cursor.encode("ascii"))
+        if base64.urlsafe_b64encode(raw).decode("ascii") != cursor:
+            raise ValueError("Non-canonical base64")
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict) or set(data) != {"o", "fp", "ic", "rid"}:
+            raise ValueError("Unexpected cursor keys")
+        offset = data["o"]
+        fp = data["fp"]
+        ic = data["ic"]
+        rid = data["rid"]
+    except Exception as exc:
+        raise ValueError("Invalid pagination cursor.") from exc
+    if type(offset) is not int or offset < 0 or not isinstance(fp, str):
+        raise ValueError("Invalid pagination cursor.")
+    if fp != expected_fingerprint:
+        raise ValueError(
+            "Input data changed since pagination cursor was issued; restart from offset 0."
+        )
+    if ic != issue_code or rid != record_id:
+        raise ValueError(
+            "Pagination filters changed since cursor was issued; restart from offset 0."
+        )
+    return offset
+
+
+def validate_pagination_request(
+    *,
+    detail_limit: int | None,
+    offset: int = 0,
+    cursor: str | None = None,
+    fingerprint: str | None = None,
+    issue_code: str | None = None,
+    record_id: str | None = None,
+) -> int:
+    """Validate pagination inputs before any write or heavy QC executes."""
+    if type(offset) is not int or offset < 0:
+        raise ValueError("offset must be a nonnegative integer")
+    if detail_limit is not None and (type(detail_limit) is not int or detail_limit < 0):
+        raise ValueError("detail_limit must be a nonnegative integer")
+    if cursor is not None:
+        if offset != 0:
+            raise ValueError("Provide either cursor or offset, not both")
+        if fingerprint is None:
+            raise ValueError("Pagination cursor is unavailable for this call")
+        return decode_cursor(cursor, fingerprint, issue_code=issue_code, record_id=record_id)
+    return offset
+
+
+def paginate_issues(
+    issues: Sequence[_IssueT],
+    *,
+    detail_limit: int | None,
+    offset: int = 0,
+    cursor: str | None = None,
+    fingerprint: str | None = None,
+    issue_code: str | None = None,
+    record_id: str | None = None,
+) -> tuple[list[_IssueT], int, int, int, int | None, str | None]:
+    """Slice issues deterministically with optional filters and stale-input cursor validation."""
+    effective_offset = validate_pagination_request(
+        detail_limit=detail_limit,
+        offset=offset,
+        cursor=cursor,
+        fingerprint=fingerprint,
+        issue_code=issue_code,
+        record_id=record_id,
+    )
+    filtered = list(issues)
+    if issue_code is not None:
+        filtered = [i for i in filtered if i.code == issue_code or i.category == issue_code]
+    if record_id is not None:
+        filtered = [i for i in filtered if i.record_id == record_id]
+    total = len(filtered)
+    if detail_limit is None:
+        page = filtered[effective_offset:]
+    else:
+        page = filtered[effective_offset : effective_offset + detail_limit]
+    omitted = total - len(page)
+    next_offset: int | None = None
+    next_cursor: str | None = None
+    if detail_limit is not None and detail_limit > 0 and effective_offset + len(page) < total:
+        next_offset = effective_offset + len(page)
+        if fingerprint is not None:
+            next_cursor = encode_cursor(
+                next_offset, fingerprint, issue_code=issue_code, record_id=record_id
+            )
+    return page, total, effective_offset, omitted, next_offset, next_cursor
 
 
 def text(value: object) -> str:
@@ -55,6 +279,31 @@ class Table:
 
     header: list[str]
     rows: list[tuple[object, ...]]
+    source_rows: list[int] = field(default_factory=list, compare=False)
+    _non_blank_rows: list[int | None] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
+    def source_row_for(self, data_row: int) -> int | None:
+        if 1 <= data_row <= len(self.source_rows):
+            return self.source_rows[data_row - 1]
+        return None
+
+    def non_blank_row_for(self, row_index: int) -> int | None:
+        """Map a 1-based table row index to its 1-based non-blank record number in O(1)."""
+        if not 1 <= row_index <= len(self.rows):
+            return None
+        if self._non_blank_rows is None:
+            mapping: list[int | None] = []
+            count = 0
+            for row in self.rows:
+                if any(map(text, row)):
+                    count += 1
+                    mapping.append(count)
+                else:
+                    mapping.append(None)
+            self._non_blank_rows = mapping
+        return self._non_blank_rows[row_index - 1]
 
     def validate(self, *columns: str | None) -> None:
         names = [c for c in columns if c is not None]
@@ -198,13 +447,15 @@ def _merged_table(
     rows = [
         tuple(value(row, col) for col in columns) for row in range(last_header + 1, last_row + 1)
     ]
-    return Table(header, rows)
+    source_rows = list(range(last_header + 1, last_row + 1))
+    return Table(header, rows, source_rows)
 
 
 def warn_unused_merge_flag(
     fill_merged_data: bool, warnings: list[str], *paths: Path | None
 ) -> None:
     """Warn when fill_merged_data is requested but no participating input is XLSX."""
+    require_bool("fill_merged_data", fill_merged_data)
     if fill_merged_data and not any(p is not None and p.suffix.lower() == ".xlsx" for p in paths):
         warnings.append("fill_merged_data applies only to XLSX files and was ignored.")
 
@@ -228,12 +479,20 @@ def read_table(
     Only explicit Excel merges can propagate values into data cells.
     """
     validate_header_args(header_row, header_rows)
+    require_bool("fill_merged_data", fill_merged_data)
+    require_bool("keep_blank_csv", keep_blank_csv)
     default_header = (header_row, header_rows) == (1, 1)
     suffix = path.suffix.lower()
+    first_data_row = header_row + header_rows
+    source_rows: list[int] = []
     if suffix == ".csv":
         reader = csv.reader(StringIO(read_text(path, encoding, warnings), newline=""), strict=True)
         header = _csv_header(reader, header_row, header_rows)
-        rows = [tuple(row) for row in reader if keep_blank_csv or any(map(text, row))]
+        rows = []
+        for src_row, row in enumerate(reader, first_data_row):
+            if keep_blank_csv or any(map(text, row)):
+                rows.append(tuple(row))
+                source_rows.append(src_row)
     elif suffix == ".xlsx":
         stream = default_header and not fill_merged_data
         book = openpyxl.load_workbook(path, read_only=stream, data_only=True)
@@ -254,6 +513,7 @@ def read_table(
             header.extend([""] * (width - len(header)))
             while rows and not any(map(text, rows[-1])):
                 rows.pop()
+            source_rows = list(range(first_data_row, first_data_row + len(rows)))
         finally:
             book.close()
     else:
@@ -263,7 +523,7 @@ def read_table(
             raise ValueError(f"Extra fields in data row {index + 1}")
         if len(row) < len(header):
             rows[index] = row + (None,) * (len(header) - len(row))
-    return Table(header, rows)
+    return Table(header, rows, source_rows)
 
 
 @dataclass
@@ -281,6 +541,9 @@ class Findings:
         code: str,
         message: str,
         severity: Literal["error", "warning"] = "error",
+        *,
+        column: str | None = None,
+        location: IssueLocation | None = None,
     ) -> None:
         self.issues.append(
             QcIssue(
@@ -288,8 +551,19 @@ class Findings:
                 row_index=row,
                 record_id=identifier or None,
                 code=code,
+                category=issue_category(code),
                 message=message,
                 severity=severity,
+                location=location
+                or (
+                    IssueLocation(
+                        data_row=row,
+                        column=column,
+                        record_id=identifier or None,
+                    )
+                    if column is not None
+                    else None
+                ),
             )
         )
 
@@ -305,6 +579,7 @@ class Findings:
 
 
 def export_target(output: str | Path | None, overwrite: bool, *inputs: Path) -> Path | None:
+    require_bool("overwrite", overwrite)
     if output is None:
         return None
     target = Path(output)
@@ -324,6 +599,8 @@ def write_flags(
     highlight: bool = False,
 ) -> None:
     """Write only the selected table, never attaching collar flags to strata rows."""
+    require_bool("overwrite", overwrite)
+    require_bool("highlight", highlight)
     flags = ("qc_status", "qc_issues")
     if any(name.strip().casefold() in flags for name in table.header):
         raise ValueError("Source already contains qc_status or qc_issues")

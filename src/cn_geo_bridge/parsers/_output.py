@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 
 def check_target(target: Path, overwrite: bool, *inputs: Path) -> None:
     """Protect source files and their aliases, even during replacement."""
+    if type(overwrite) is not bool:
+        raise ValueError("overwrite must be a strict boolean (true or false)")
     for source in inputs:
         if target.resolve() == source.resolve() or (
             target.exists() and source.exists() and target.samefile(source)
@@ -47,6 +49,8 @@ def _publish_exclusive(staged: Path, target: Path) -> None:
 @contextmanager
 def staged_output(target: Path, overwrite: bool) -> Iterator[Path]:
     """Publish a finished file atomically on the destination filesystem."""
+    if type(overwrite) is not bool:
+        raise ValueError("overwrite must be a strict boolean (true or false)")
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as folder:
         staged = Path(folder) / ("result" + target.suffix.lower())

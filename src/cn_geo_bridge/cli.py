@@ -8,7 +8,12 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal, get_args
 
-from .hydrogeo import borehole_strata_check, geotech_lab_check, pumping_test_check
+from .hydrogeo import (
+    borehole_strata_check,
+    discover_geology_project,
+    geotech_lab_check,
+    pumping_test_check,
+)
 from .hydrogeo.engineering import EngineeringLog
 from .hydrogeo.log import borehole_log
 from .hydrogeo.project import project_check
@@ -72,6 +77,17 @@ def _parser() -> argparse.ArgumentParser:
     qc.add_argument("project_dir")
     qc.add_argument("--depth-tolerance", type=float, default=1e-4)
     qc.add_argument("--detail-limit", type=int)
+    qc.add_argument("--offset", type=int, default=0)
+    qc.add_argument("--cursor")
+    qc.add_argument("--issue-code")
+    qc.add_argument("--record-id")
+    discover = commands.add_parser(
+        "discover-project", help="Scan a local folder and suggest project_check mapping"
+    )
+    discover.add_argument("project_dir")
+    discover.add_argument("--max-files", type=int, default=50)
+    discover.add_argument("--max-sheets-per-workbook", type=int, default=20)
+    discover.add_argument("--source-encoding")
     clean = commands.add_parser("clean-coords", help="Parse --raw or clean a CSV/XLSX file")
     clean.add_argument("input_path", nargs="?")
     clean.add_argument("output_path", nargs="?")
@@ -113,6 +129,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     inspect.add_argument("input_path")
     inspect.add_argument("--preview-rows", type=int, default=5, help="Preview 0 to 50 rows")
+    inspect.add_argument(
+        "--no-samples",
+        dest="include_samples",
+        action="store_false",
+        help="Omit preview rows and column sample values for confidential data",
+    )
+    inspect.add_argument(
+        "--max-columns", type=int, default=100, help="Maximum columns to summarize (1-500)"
+    )
     inspect.add_argument("--source-encoding")
     inspect.add_argument("--layer")
 
@@ -373,6 +398,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             report = borehole_log(**options)
         elif command == "project-check":
             report = project_check(**options)
+        elif command == "discover-project":
+            report = discover_geology_project(**options)
         elif command == "clean-coords":
             base_url = options.pop("llm_base_url")
             api_key = options.pop("llm_api_key")

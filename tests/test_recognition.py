@@ -91,11 +91,21 @@ def test_cli_mcp_same(name, capsys):
     path = str(DATA / "lizheng_geotech_sample.xlsx")
     assert cli.main([name.replace("_", "-"), path, "--detail-limit", "2"]) == 0
     expected = json.loads(capsys.readouterr().out)
+    assert expected["available_in_profile"] is None
+    assert expected["required_profiles"] == ["hydrogeo", "all"]
 
     async def run():
-        async with Client(mcp_server.create_mcp_server("core")) as client:
+        async with Client(mcp_server.create_mcp_server("hydrogeo")) as client:
             result = await client.call_tool(name, {"input_path": path, "detail_limit": 2})
-            assert result.structured_content == expected
+            data = dict(result.structured_content)
+            assert data.pop("available_in_profile") is True
+            expected_copy = dict(expected)
+            expected_copy.pop("available_in_profile")
+            assert data == expected_copy
+        async with Client(mcp_server.create_mcp_server("core")) as core_client:
+            core_result = await core_client.call_tool(name, {"input_path": path, "detail_limit": 2})
+            assert core_result.structured_content["available_in_profile"] is False
+            assert any("unavailable" in w for w in core_result.structured_content["warnings"])
 
     asyncio.run(run())
 
