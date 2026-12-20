@@ -1019,7 +1019,7 @@ def borehole_log(
     fill_merged_data: FillMergedData = False,
     engineering: Annotated[
         log.EngineeringLog | None,
-        Field(description="Chinese draft. Collar path relative to strata file."),
+        Field(description="Chinese draft. Collar and track paths relative to strata file."),
     ] = None,
 ) -> log.LogReport:
     """Draw one proportional SVG borehole log. Gaps are flagged and overlaps rejected."""

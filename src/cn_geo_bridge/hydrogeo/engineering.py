@@ -1,14 +1,16 @@
 """Single-sheet Chinese engineering drafts. Drawing coordinates are millimetres."""
 
 from decimal import Decimal, InvalidOperation
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from xml.etree import ElementTree as ET
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
 
-from ..parsers._qc import read_table, text
+from ..parsers._qc import text
+from ._log_data import read_source
 from .project import Source
+from .tracks import Tracks, draw_tracks, load_tracks
 
 if TYPE_CHECKING:
     from .log import _Band
@@ -26,7 +28,7 @@ class LogCollar(Source):
 Pattern = Literal["dots", "dash", "gravel", "cross", "diagonal", "brick"]
 
 
-class EngineeringLog(BaseModel):
+class EngineeringLog(Tracks):
     """Opt in to elevation calculation only for confirmed vertical holes."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -37,6 +39,7 @@ class EngineeringLog(BaseModel):
     collar: LogCollar | None = None
     vertical: bool = False
     paper: Literal["A4", "A3"] = "A4"
+    landscape: bool = False
     scale: Literal[100, 200, 500] = 200
     code_col: str | None = None
     age_col: str | None = None
@@ -46,21 +49,7 @@ class EngineeringLog(BaseModel):
 
 def _collar(spec: LogCollar, source: Path, hole: str, warnings: list[str]) -> dict[str, str]:
     """Resolve one unambiguous local collar relative to the strata directory."""
-    path = Path(spec.path)
-    if path.anchor or PureWindowsPath(spec.path).anchor or ".." in path.parts:
-        raise ValueError("Expected relative collar path")
-    root = source.resolve().parent
-    path = (root / path).resolve()
-    if not path.is_relative_to(root) or (path.suffix.lower() == ".csv" and spec.sheet != 0):
-        raise ValueError("Invalid collar path or worksheet")
-    table = read_table(
-        path,
-        spec.sheet,
-        spec.encoding,
-        warnings,
-        header_row=spec.header_row,
-        header_rows=spec.header_rows,
-    )
+    table = read_source(spec, source, warnings)
     cols = dict(
         elev=spec.elevation_col,
         final=spec.final_col,
@@ -104,7 +93,12 @@ _PATTERNS = {
 
 
 def draw_engineering(
-    cfg: EngineeringLog, source: Path, hole: str, bands: list["_Band"], warnings: list[str]
+    cfg: EngineeringLog,
+    source: Path,
+    hole: str,
+    bands: list["_Band"],
+    warnings: list[str],
+    counts: dict[str, int],
 ) -> bytes:
     """Draw a fixed-scale column with a separately aligned descriptive table."""
     meta = _collar(cfg.collar, source, hole, warnings) if cfg.collar else {}
@@ -120,7 +114,17 @@ def draw_engineering(
     if any(b.row and b.name not in cfg.legend for b in bands):
         warnings.append("Unmapped lithologies are left unhatched.")
     width, height = (210, 297) if cfg.paper == "A4" else (297, 420)
+    if cfg.landscape:
+        width, height = height, width
     right = width - 10
+    if cfg.water and not cfg.vertical:
+        raise ValueError("Water depth requires a confirmed vertical hole")
+    tracks = load_tracks(cfg, source, hole, bands[-1].bottom, warnings)
+    counts.update({role: len(items) for role, items in tracks.items()})
+    track_width = 38 if width == 420 else 21
+    content_right = right - track_width * len(tracks)
+    if content_right < 175:
+        raise ValueError("Insufficient width. Use A3 landscape or fewer tracks.")
     start = 62
     base = height - 39
     factor = 1000 / cfg.scale
@@ -212,7 +216,7 @@ def draw_engineering(
             ("勘探日期", meta.get("date", "")),
         ],
     )
-    edges = [10, 23, 45, 54, 67, 85, 104, 124, 141, right]
+    edges = [10, 23, 45, 54, 67, 85, 104, 124, 141, content_right]
     titles = [
         "孔深 m",
         "岩性柱",
@@ -239,7 +243,7 @@ def draw_engineering(
     for bed in bands:
         lines = [bed.name or "岩性未填"]
         desc = bed.description
-        n = int((right - 144) / 3.1)
+        n = int((content_right - 144) / 3.1)
         while desc:
             split = min(n, len(desc))
             if split < len(desc) and (desc[split] in "。，、；：）" or len(desc) - split < 3):
@@ -273,7 +277,7 @@ def draw_engineering(
         center = (previous + edge) / 2
         previous = edge
         line(45, (y + end) / 2, 54, center)
-        line(54, previous, right, previous)
+        line(54, previous, content_right, previous)
 
         def fmt(v: Decimal) -> str:
             return format(v.normalize(), "f")
@@ -289,14 +293,15 @@ def draw_engineering(
             label((a + b) / 2, center, value, b - a, 2.95)
         for j, part in enumerate(lines):
             label(
-                (141 + right) / 2,
+                (141 + content_right) / 2,
                 center + 5 * (j - (len(lines) - 1) / 2),
                 part,
-                right - 141,
+                content_right - 141,
                 3.05,
                 j == 0,
             )
     line(23, bottom, 45, bottom, 0.35)
+    draw_tracks(svg, tracks, content_right, track_width, start, base, factor, line, label)
     label(
         width / 2,
         base + 5,

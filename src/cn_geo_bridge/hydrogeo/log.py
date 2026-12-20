@@ -1,15 +1,15 @@
 """Draw a single measured-depth log as self-contained vector artwork."""
 
-import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..parsers._output import check_target, staged_output
 from ..parsers._qc import read_table, text
+from ._log_data import _depth, _fmt
 from .engineering import EngineeringLog, draw_engineering
 
 
@@ -21,6 +21,7 @@ class LogReport(BaseModel):
     gap_count: int
     logged_bottom_m: float
     warnings: list[str]
+    track_counts: dict[str, int] = Field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -32,28 +33,6 @@ class _Band:
     code: str = ""
     age: str = ""
     description: str = ""
-
-
-def _depth(value: object, row: int) -> Decimal:
-    """Retain decimal boundaries without rounding near-adjacent beds together."""
-    raw = text(value)
-    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?", raw):
-        raise ValueError(f"Row {row}: invalid decimal depth")
-    try:
-        depth = Decimal(raw)
-    except InvalidOperation:
-        depth = Decimal("NaN")
-    if (
-        not depth.is_finite()
-        or not 0 <= depth <= 100000
-        or depth != depth.quantize(Decimal("0.000001"))
-    ):
-        raise ValueError(f"Row {row}: expected depth in metres (0–100000, up to six decimals)")
-    return depth.quantize(Decimal("0.000001")) or Decimal(0)
-
-
-def _fmt(value: Decimal) -> str:
-    return format(value.normalize(), "f")
 
 
 def _bands(records: list[_Band]) -> list[_Band]:
@@ -280,8 +259,9 @@ def borehole_log(
         warnings.append("Blank lithology is marked separately from missing intervals.")
     if not engineering and len({bed.name for bed in records if bed.name}) > len(_STYLE):
         warnings.append("More than six lithologies. Patterns repeat. Read the labels.")
+    counts: dict[str, int] = {}
     data = (
-        draw_engineering(engineering, source, hole, bands, warnings)
+        draw_engineering(engineering, source, hole, bands, warnings, counts)
         if engineering
         else _draw(hole, bands)
     )
@@ -294,4 +274,5 @@ def borehole_log(
         gap_count=gaps,
         logged_bottom_m=float(bands[-1].bottom),
         warnings=warnings,
+        track_counts=counts,
     )

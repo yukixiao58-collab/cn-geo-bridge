@@ -700,3 +700,29 @@ caches, malformed decimals and MCP dispatch. The same three public files
 were replayed in simple mode after fixes, with unchanged results. Only
 synthetic engineering data was checked. Physical printing, regulatory
 approval, external legends and inclined trajectories are outside this test.
+
+## v1.3.1 linked observation tracks
+
+Run `uv run pytest -W error tests/test_tracks.py` and the README linked
+example. The synthetic A3 landscape fixture has two water levels, five
+sample intervals, four SPT points, five DPT points and six RQD intervals.
+Verify point coordinates, dense label spacing, dates, XML labels, CLI and MCP,
+source preservation, exact Excel IDs, empty joins, path confinement, overflow,
+vertical confirmation, invalid numbers, out-of-bounds and overlapping intervals.
+
+Offline regression using the pinned Thalanga and SoilBoring CSVs listed above.
+Only the track loader was tested on these public tables. Temporary UTF-8 CSV
+extracts retained original numeric strings and used unique collar depths.
+For the first 50 distinct Thalanga assay Drillhole IDs in file order, compare
+all From, To and Sample ID tuples against independent Decimal parsing after
+sorting by depth. Six-place validation originally rejected 26 holes. After
+allowing 12-place observation depths all 851 tuples matched. SoilBoring
+nonblank SPT_N values matched across BH-01/02/03 (12, 7, 9). DepthFrom_m
+was a parser test anchor only, not a verified SPT location. Original hashes
+were unchanged. The 301-hole simple-mode replay retained the previous results.
+Public tests do not verify lithology interpretation, dense-sheet fit or
+physical printing. Only synthetic data covered all five tracks together.
+
+Release review regression checks include XLSX RQD with 0.75 stored under
+a percentage format, explicit 0–100 values, missing units, invalid fractions,
+and A4 water dates with midnight and non-midnight timestamps.

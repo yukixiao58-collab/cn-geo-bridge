@@ -3,6 +3,12 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [1.3.1] - 2026-12-20
+
+- 工程柱状图新增可选水位、取样、标贯、动探和 RQD 栏，支持横向图幅。
+- Add linked observation tracks to borehole_log, with depth checks, separated
+  labels and track_counts. Existing templates need no configuration changes.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

@@ -1,0 +1,43 @@
+{
+  "project": "滨河路工程勘察（模拟）",
+  "number": "KC-2026-06",
+  "organization": "示例勘察院",
+  "drawing_no": "ZK-01",
+  "paper": "A3",
+  "landscape": true,
+  "scale": 200,
+  "vertical": true,
+  "collar": {
+    "path": "collar.csv",
+    "diameter_col": "diameter",
+    "date_col": "date"
+  },
+  "code_col": "层号",
+  "age_col": "年代成因",
+  "description_col": "描述",
+  "legend": {
+    "杂填土": "brick",
+    "粉质黏土": "dash",
+    "细砂": "dots",
+    "圆砾": "gravel",
+    "强风化花岗岩": "diagonal",
+    "中风化花岗岩": "cross"
+  },
+  "water": {
+    "path": "water.csv",
+    "date_col": "date"
+  },
+  "samples": {
+    "path": "samples.csv"
+  },
+  "spt": {
+    "path": "spt.csv"
+  },
+  "dpt": {
+    "path": "dpt.csv",
+    "method": "N63.5"
+  },
+  "rqd": {
+    "path": "rqd.csv"
+  }
+}

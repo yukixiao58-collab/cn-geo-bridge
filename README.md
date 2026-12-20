@@ -57,8 +57,32 @@ uv run cn-geo-bridge borehole-log sample_data/engineering/strata.csv output/new-
 
 - 工程模板按孔号匹配唯一孔口记录。`collar.path` 相对于分层文件所在目录。默认坐标列为 X、Y，缺少时将对应的 `x_col`、`y_col` 设为 null。确认坐标轴及高程基准一致，坐标、标高及孔深用米，孔径用毫米。孔深与最深层底不一致会拒绝出图。
 - 仅在确认直孔、深度从孔口起算时设置 `vertical: true`。其他情况不计算层底标高。层号、年代成因和描述按指定列原文显示。按岩性名称配置 `legend`，可用 dots、dash、gravel、cross、diagonal、brick。未映射留白，交叉斜线表示缺段。样例花纹仅作示意。
-- A4 或 A3 纵向单页，沿孔比例分母可选 100、200、500。仅岩性柱按比例，右侧描述行通过引线对齐。若超出单页容量会停止。打印时选实际尺寸 100%，关闭适应页面。草稿尚不含水位、取样及原位测试等成果，不能直接作为审定图。
+- A4 或 A3 单页，默认纵向，沿孔比例分母可选 100、200、500。岩性柱和观测位置按比例，右侧描述行通过引线对齐。若超出单页容量会停止。打印时选实际尺寸 100%，关闭适应页面。草稿仅供复核，不能直接作为审定图。
 - 两种模式均检查缺孔号的分层行。Excel 仅在确认合并区域有效后使用 `--fill-merged-data`。公式需预先缓存结果。纯数字表名用 `--sheet-name 001`，按序号用 `--sheet-index 0`。MCP 和 Python 分别使用字符串或整数作为 `sheet_name`。
+
+### 观测资料联动 / Observation tracks (v1.3.1)
+
+[查看横向五栏样图](sample_data/engineering/linked.png) · [SVG](sample_data/engineering/linked.svg) · [配置](sample_data/engineering/linked.json)
+
+```sh
+uv run cn-geo-bridge borehole-log sample_data/engineering/strata.csv output/linked-new.svg --bh-id ZK-01 --engineering sample_data/engineering/linked.json
+```
+
+在工程配置中按需加入以下对象。每项填写相对于分层表目录的 `path`。支持 CSV 或 XLSX，可通过 `sheet`、`header_row`、`header_rows`、`encoding` 和 `id_col` 分别映射工作表、表头、编码和孔号（默认 bh_id）。按文本孔号精确关联，保留前导零。每栏只读取一个来源。
+
+| 配置项 | 默认列 | 说明 |
+| --- | --- | --- |
+| [water](sample_data/engineering/water.csv) | water_depth_m, kind | 从孔口向下的埋深及初见、稳定等类别。可加 date_col。只支持已确认直孔及非负埋深 |
+| [samples](sample_data/engineering/samples.csv) | top_depth, bottom_depth, sample_id | 取样区间和样号 |
+| [spt](sample_data/engineering/spt.csv) | depth_m, blows | 标贯测点和原表非负整数击数 |
+| [dpt](sample_data/engineering/dpt.csv) | depth_m, blows | 动探另需填 method，同一栏只放一种试验方法 |
+| [rqd](sample_data/engineering/rqd.csv) | top_depth, bottom_depth, rqd_pct | 岩芯区间及已计算的 RQD。XLSX 必须声明 unit，CSV 默认为 percent |
+
+RQD 按单元格底层数值声明单位。Excel 百分比单元格显示 75%、存储 0.75 时，使用 `"unit": "fraction"`（0–1）。普通数值 75 表示 75% 时，使用 `"unit": "percent"`（0–100）。同一列不可混用两种单位。
+
+列名通过 depth_col、kind_col、top_col、bottom_col、sample_col、blows_col、percent_col 指定。核对深度基准和单位后使用。观测深度以米计，最多 12 位小数，分层深度仍为 6 位。原位测试仅展示输入击数，不做修正或拒锤换算。区间应有正厚度，同栏内不得重叠。缺孔号、越界或版面不足会阻止出图。未匹配时标记无记录，并返回 warnings 和各栏 track_counts。图面标记对应真实位置，文字按需错开。
+
+For all five tracks use A3 with `landscape: true`. A4 portrait fits one additional track. Only single-page drafts are supported. Dense series or long labels can exceed capacity. Use separate sheets for different tests. The same engineering JSON object works with MCP and Python.
 
 ## 项目联检 / Project checks (v1.2.0)
 
@@ -66,7 +90,7 @@ uv run cn-geo-bridge borehole-log sample_data/engineering/strata.csv output/new-
 
 ```sh
 uv run cn-geo-bridge project-check sample_data/project
-uvx cn-geo-bridge@1.3.0 project-check ./my_project --detail-limit 20
+uvx cn-geo-bridge@1.3.1 project-check ./my_project --detail-limit 20
 ```
 
 示例返回 4 个错误和 3 个警告。按 `path`、`sheet`、`row_index`、`column` 定位，结合孔号、问题代码和建议复核。CSV 行号按记录计数（含表头和空行），Excel 按工作表行号计数，均从 1 开始。负水位埋深提示核实承压自流或基准。取样只支持有厚度的区间，不支持点样。
@@ -181,7 +205,7 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
   "mcpServers": {
     "cn-geo-bridge": {
       "command": "uvx",
-      "args": ["cn-geo-bridge@1.3.0", "mcp", "--profile", "all"]
+      "args": ["cn-geo-bridge@1.3.1", "mcp", "--profile", "all"]
     }
   }
 }
@@ -190,10 +214,10 @@ Choose one stdio configuration for Claude Desktop, Cursor or T3 Code. Replace th
 也可以在命令行直接零安装体验 / Try the CLI directly. Replace the sample path with a local table if running outside the checkout.
 
 ```sh
-uvx cn-geo-bridge@1.3.0 inspect-table sample_data/lizheng_geotech_sample.xlsx
-uvx cn-geo-bridge@1.3.0 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
-uvx cn-geo-bridge@1.3.0 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
-uvx cn-geo-bridge@1.3.0 geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
+uvx cn-geo-bridge@1.3.1 inspect-table sample_data/lizheng_geotech_sample.xlsx
+uvx cn-geo-bridge@1.3.1 coord-compare sample_data/coord_compare_base.csv sample_data/coord_compare_new.csv --z-col Z
+uvx cn-geo-bridge@1.3.1 pumping-check sample_data/pumping_test_sample.csv --level-mode depth_to_water --level-col water_depth_m --well-id-col well_id --stage-col stage --static-level-col static_depth_m --drawdown-col drawdown_m --discharge-col discharge_m3h
+uvx cn-geo-bridge@1.3.1 geotech-check sample_data/lizheng_geotech_sample.xlsx --ratio-unit percent --header-row 3 --header-rows 2 --sample-id-col 试样编号 --depth-range-col "取土深度 (m)" --unit-weight-col "重度 (kN/m3)" --moisture-col "含水率 (%)"
 uvx cn-geo-bridge clean-coords --raw "东经104度23分45.2秒"
 ```
 

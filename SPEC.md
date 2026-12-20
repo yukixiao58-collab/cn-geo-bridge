@@ -123,3 +123,10 @@ The optional engineering draft uses a single A4/A3 portrait SVG with a
 1:100, 1:200 or 1:500 measured-depth track, explicit monochrome pattern
 mapping, layer metadata, collar join and blank review fields. Only confirmed
 vertical holes support computed bottom elevations. Refuse single-page overflow.
+
+## v1.3.1 Linked observation tracks
+
+Extend borehole_log engineering drafts with optional water, samples, SPT,
+DPT and RQD sources and landscape orientation. Join explicit tables by ID,
+preserve reported quantities, display measured positions at the log scale
+and expose per-track counts. No interpretation, corrections or extrapolation.
