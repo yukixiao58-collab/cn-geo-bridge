@@ -1,6 +1,8 @@
 """Public coordinate cleaning, CASS conversion and encoding repair API."""
 
 from .hydrogeo import borehole_strata_check, geotech_lab_check, pumping_test_check
+from .hydrogeo.engineering import EngineeringLog
+from .hydrogeo.log import LogReport, borehole_log
 from .hydrogeo.project import Project, ProjectReport, project_check
 from .llm import LLMConfig, clean_dirty_coords_with_fallback
 from .models import (
@@ -54,6 +56,9 @@ __all__ = [
     "Project",
     "ProjectReport",
     "project_check",
+    "borehole_log",
+    "LogReport",
+    "EngineeringLog",
     "GeotechLabQcReport",
     "borehole_strata_check",
     "BoreholeStrataQcReport",

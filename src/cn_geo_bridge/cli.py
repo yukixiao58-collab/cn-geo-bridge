@@ -5,9 +5,12 @@ import json
 import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Literal, get_args
 
 from .hydrogeo import borehole_strata_check, geotech_lab_check, pumping_test_check
+from .hydrogeo.engineering import EngineeringLog
+from .hydrogeo.log import borehole_log
 from .hydrogeo.project import project_check
 from .llm import LLMConfig, clean_coordinates
 from .parsers import inspect_table
@@ -45,6 +48,26 @@ def add_profile_argument(parser: argparse.ArgumentParser) -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cn-geo-bridge", description="Local survey data tools")
     commands = parser.add_subparsers(dest="command", required=True)
+    log = commands.add_parser("borehole-log", help="Draw one borehole to a new SVG")
+    log.add_argument("input_path")
+    log.add_argument("output_path")
+    log.add_argument("--bh-id", required=True)
+    log.add_argument("--source-encoding")
+    log.add_argument("--engineering", type=Path, help="Chinese engineering draft JSON")
+    log.add_argument("--fill-merged-data", action="store_true")
+    sheets = log.add_mutually_exclusive_group()
+    sheets.add_argument(
+        "--sheet-name", dest="sheet_name", default=0, help="Exact title including digits"
+    )
+    sheets.add_argument("--sheet-index", dest="sheet_name", type=int, default=0)
+    sheets.add_argument(
+        "--sheet",
+        dest="sheet_name",
+        default=0,
+        type=lambda s: int(s) if s.isdecimal() and str(int(s)) == s else s,
+    )
+    for col in ("bh_id", "top_depth", "bottom_depth", "lithology"):
+        log.add_argument("--" + col.replace("_", "-") + "-col", default=col)
     qc = commands.add_parser("project-check", help="Join local tables using project.json")
     qc.add_argument("project_dir")
     qc.add_argument("--depth-tolerance", type=float, default=1e-4)
@@ -306,7 +329,7 @@ def _parser() -> argparse.ArgumentParser:
             type=lambda s: int(s) if s.isdecimal() else s,
             help="XLSX worksheet name or zero-based index (default 0)",
         )
-    for command in (clean, check, inspect, project, survey, pumping, geotech):
+    for command in (clean, check, inspect, project, survey, pumping, geotech, log):
         command.add_argument(
             "--header-row",
             type=int,
@@ -342,7 +365,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             mcp_server.run_server(options["profile"])
             return 0
-        if command == "project-check":
+        if command == "borehole-log":
+            if options["engineering"] is not None:
+                options["engineering"] = EngineeringLog.model_validate_json(
+                    options["engineering"].read_text(encoding="utf-8-sig")
+                )
+            report = borehole_log(**options)
+        elif command == "project-check":
             report = project_check(**options)
         elif command == "clean-coords":
             base_url = options.pop("llm_base_url")

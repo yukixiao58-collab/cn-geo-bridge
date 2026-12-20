@@ -39,8 +39,8 @@ Two cross-cutting tools needed by both GIS and hydrogeology/geology workflows, p
 ### MCP Profile Selection (v0.3.0+)
 - `cn-geo-bridge mcp` / `--profile core`: Core 8 tools (`detect_geology_table`, `suggest_column_mapping`, `clean_dirty_coords`, `cass_dat_bridge`, `fix_cn_encoding`, `crs_preflight_check`, `inspect_table`, `reproject_coords`).
 - `--profile gis`: Core + GIS/surveying QC tools (`survey_point_qc`, `coord_compare` — 10 tools in v1.1.0).
-- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (`borehole_strata_check`, `pumping_test_check`, `geotech_lab_check` — plus `project_check`, 12 tools in v1.2.0).
-- `--profile all`: All registered tools (14 tools in v1.2.0).
+- `--profile hydrogeo`: Core + hydrogeology/engineering-geology QC tools (`borehole_strata_check`, `pumping_test_check`, `geotech_lab_check` — plus `project_check`, `borehole_log`, 13 tools in v1.3.0).
+- `--profile all`: All registered tools (15 tools in v1.3.0).
 
 ---
 
@@ -111,3 +111,15 @@ explicitly mapped strata, sample interval and water depth tables in a local
 folder. Use exact trimmed IDs and metre depths. Reject ambiguous depth joins.
 Report missing links, continuity, final-depth discrepancies and out-of-range
 observations with file, sheet, row, column and suggested action. Read-only JSON.
+
+## v1.3.0 Single-hole log
+
+15. `borehole_log` (hydrogeo/all) reads one explicit hole from a CSV/XLSX
+strata table, orders beds by measured depth and creates a new standalone
+SVG. Keep actual thickness proportions, offset thin-bed labels, flag gaps,
+and reject overlaps. No inferred terminal depth or formal drafting standard.
+
+The optional engineering draft uses a single A4/A3 portrait SVG with a
+1:100, 1:200 or 1:500 measured-depth track, explicit monochrome pattern
+mapping, layer metadata, collar join and blank review fields. Only confirmed
+vertical holes support computed bottom elevations. Refuse single-page overflow.

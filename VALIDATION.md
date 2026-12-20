@@ -664,3 +664,39 @@ independent ground truth. Sparse logging can produce legitimate gaps.
 No accuracy estimate for Chinese production projects. Water coverage is
 limited. No correction of units, trajectory or datum. Use text IDs, cached
 Excel values and unmerged data. One source per role, tables read into memory.
+
+## v1.3.0 single-hole SVG (2026-12-20)
+
+Run `uv run pytest -W error tests/test_log.py`. The eight-bed ZK-01 example
+checks a 24 m log with adjacent 0.25 m beds, proportional geometry and label
+spacing. Other fixtures cover selected IDs, XML escaping, unknown intervals,
+blank lithology, XLSX column mapping via MCP, CLI JSON, invalid depth,
+overlap and exclusive publication. CSV row references count records including
+blank lines. Only selected records are checked. Missing tails require collar QC.
+
+Regression replay uses the three pinned lithology files from v1.1 above,
+mapping their first four columns to ID, top, bottom and lithology. Run once
+per unique ID with a fresh output, parse each SVG as XML and compare SHA-256
+of each input before and after. All input hashes stayed unchanged.
+
+- GeoDataViz yielded 249 SVGs with 5166 beds and 8 marked gaps.
+  One additional hole was rejected for overlap with no output.
+- Kwabre yielded 45 SVGs with 632 beds.
+- GeoVector yielded 6 SVGs with 24 beds.
+
+These are regression fixtures, not a fresh holdout. Only the synthetic
+example was visually inspected. SVG text relies on locally available fonts.
+The six pattern styles are illustrative and local to each log.
+
+### Engineering draft and post-review checks
+
+Run the README engineering example into a new file. Compare the physical
+SVG dimensions and pattern rectangle heights with the assertions in
+`tests/test_log.py`. The 36 m vertical fixture at 1:200 has a 180 mm
+track and ends at elevation 16.36 m. Test cases include A3 at 1:500,
+A4 at 1:100 overflow, absent vertical confirmation, duplicate collars,
+inconsistent depth, numeric worksheet names, merged IDs, missing formula
+caches, malformed decimals and MCP dispatch. The same three public files
+were replayed in simple mode after fixes, with unchanged results. Only
+synthetic engineering data was checked. Physical printing, regulatory
+approval, external legends and inclined trajectories are outside this test.

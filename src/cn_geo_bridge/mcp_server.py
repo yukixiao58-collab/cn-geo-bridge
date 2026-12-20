@@ -12,7 +12,7 @@ from pydantic import Field, StrictFloat, TypeAdapter
 from .cli import ProfileName, add_profile_argument
 from .hydrogeo import borehole_strata_check as check_strata
 from .hydrogeo import geotech_lab_check as check_geotech
-from .hydrogeo import project
+from .hydrogeo import log, project
 from .hydrogeo import pumping_test_check as check_pumping
 from .llm import clean_coordinates
 from .models import (
@@ -995,6 +995,51 @@ def suggest_column_mapping(
     )
 
 
+@tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False
+    )
+)
+def borehole_log(
+    input_path: Annotated[str, Field(description="Local strata CSV or XLSX.")],
+    output_path: Annotated[
+        str, Field(description="New local .svg file. Existing files are refused.")
+    ],
+    bh_id: Annotated[str, Field(description="Exact borehole ID, preserving leading zeros.")],
+    bh_id_col: Annotated[str, Field(description="ID column.")] = "bh_id",
+    top_depth_col: Annotated[str, Field(description="Top measured depth in metres.")] = "top_depth",
+    bottom_depth_col: Annotated[
+        str, Field(description="Bottom measured depth in metres.")
+    ] = "bottom_depth",
+    lithology_col: Annotated[str, Field(description="Lithology name column.")] = "lithology",
+    sheet_name: SheetName = 0,
+    header_row: HeaderRow = 1,
+    header_rows: HeaderRows = 1,
+    source_encoding: Annotated[str | None, Field(description="Optional CSV codec.")] = None,
+    fill_merged_data: FillMergedData = False,
+    engineering: Annotated[
+        log.EngineeringLog | None,
+        Field(description="Chinese draft. Collar path relative to strata file."),
+    ] = None,
+) -> log.LogReport:
+    """Draw one proportional SVG borehole log. Gaps are flagged and overlaps rejected."""
+    return log.borehole_log(
+        input_path,
+        output_path,
+        bh_id,
+        engineering=engineering,
+        fill_merged_data=fill_merged_data,
+        bh_id_col=bh_id_col,
+        top_depth_col=top_depth_col,
+        bottom_depth_col=bottom_depth_col,
+        lithology_col=lithology_col,
+        sheet_name=sheet_name,
+        header_row=header_row,
+        header_rows=header_rows,
+        source_encoding=source_encoding,
+    )
+
+
 @tool(annotations=READ_ONLY)
 def project_check(
     project_dir: Annotated[str, Field(description="Local folder containing mapped tables.")],
@@ -1029,7 +1074,13 @@ _CORE = (
     reproject_coords,
 )
 _GIS = (survey_point_qc, coord_compare)
-_HYDROGEO = (borehole_strata_check, pumping_test_check, geotech_lab_check, project_check)
+_HYDROGEO = (
+    borehole_strata_check,
+    pumping_test_check,
+    geotech_lab_check,
+    project_check,
+    borehole_log,
+)
 _PROFILE_TOOLS = {
     "core": _CORE,
     "gis": (*_CORE, *_GIS),

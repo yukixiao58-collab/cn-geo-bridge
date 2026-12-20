@@ -3,6 +3,17 @@
 All notable changes to `cn-geo-bridge` are documented in this file.  
 本项目的所有重要变更都会记录在此文件中（遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 与语义化版本规范）。
 
+## [1.3.0] - 2026-12-20
+
+### Added
+
+- Add a Chinese fixed-scale engineering draft with collar matching and
+  opt-in vertical elevation calculation. Reject unmatched data rows with
+  blank IDs and malformed depth strings. Support literal worksheet titles.
+- 新增单孔 SVG 柱状图，按实测深度绘制，标示缺段并拒绝重叠区间。
+- Add `borehole-log` CLI and `borehole_log` Python/MCP export for a single
+  selected hole. New SVG destinations only. Hydrogeo exposes 13 tools and all 15.
+
 ## [1.2.0] - 2026-12-19
 
 ### Added
