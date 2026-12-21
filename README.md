@@ -5,9 +5,12 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![M8ven Score](https://m8ven.ai/badge/mcp/yukixiao58-collab/cn-geo-bridge)](https://m8ven.ai/mcp/yukixiao58-collab/cn-geo-bridge?s=readme)
+[![Glama MCP Server](https://glama.ai/mcp/servers/yukixiao58-collab/cn-geo-bridge/badge)](https://glama.ai/mcp/servers/yukixiao58-collab/cn-geo-bridge)
 
 用于中国测绘与地质数据的本地命令行工具和 MCP 服务。默认无需模型，结果以 JSON 返回。  
 Local CLI and MCP server for Chinese survey, GIS, hydrogeology and engineering-geology data. All sixteen tools work without a model and return JSON reports.
+
+> 在线查看与评分 / Directory listings: [Glama MCP Server](https://glama.ai/mcp/servers/yukixiao58-collab/cn-geo-bridge)（可在线浏览工具列表、查看质量评分并用 [MCP Inspector](https://glama.ai/mcp/inspector) 预览）· [魔搭 MCP 广场](https://modelscope.cn/mcp/servers/Yuk1111/cn-geo-bridge)
 
 | MCP | CLI | 功能 / Purpose |
 | --- | --- | --- |
