@@ -186,6 +186,10 @@ uv run cn-geo-bridge borehole-check sample_data/borehole_strata_sample.csv outpu
 
 ## MCP 客户端 / MCP clients
 
+<a href="https://glama.ai/mcp/servers/yukixiao58-collab/cn-geo-bridge">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/yukixiao58-collab/cn-geo-bridge/badge" alt="cn-geo-bridge MCP server" />
+</a>
+
 两个入口均支持 `--profile`，命令行参数优先于环境变量 `CN_GEO_MCP_PROFILE`，默认 `core`。<br>
 An explicit flag on either launcher overrides `CN_GEO_MCP_PROFILE`. Use one profile per server. In the JSON below replace the last argument with the profile name you need.
 
